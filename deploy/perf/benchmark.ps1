@@ -1,4 +1,4 @@
-# ============================================================
+﻿# ============================================================
 # 智慧公安综合管理系统 · 性能压测脚本
 #
 # 用法（PowerShell，需后端已在 8080 运行、MySQL/Redis 可用）：
@@ -24,7 +24,7 @@ $localYml = Join-Path $root 'backend\smart-police-admin\src\main\resources\appli
 
 # 数据库密码从本地配置读取，不写在命令行、不打印
 $null = (Get-Content $localYml -Raw) -match '(?m)^\s*password:\s*(.+)$'
-$env:MYSQL_PWD = $Matches[1].Trim()
+$env:MYSQL_PWD = $Matches[1].Trim().Trim('"').Trim("'")
 
 function Invoke-Sql([string]$sql) {
     & $mysql --user=root --host=127.0.0.1 --port=3306 --protocol=TCP --default-character-set=utf8mb4 --database=smart_police --execute=$sql
@@ -119,21 +119,53 @@ Add-Row '驾驶舱二次（命中）' '缓存命中，3 次平均' ("{0} ms" -f 
 # ------------------------------------------------------------
 Write-Output ''
 Write-Output '== 4. 索引对照：带索引 vs 忽略索引 =='
-$sqlWithIndex = 'SELECT id, code, alarm_time FROM biz_alarm WHERE alarm_time < NOW() ORDER BY alarm_time DESC LIMIT 200000, 20'
-$sqlNoIndex = 'SELECT id, code, alarm_time FROM biz_alarm IGNORE INDEX (idx_alarm_time) WHERE alarm_time < NOW() ORDER BY alarm_time DESC LIMIT 200000, 20'
-foreach ($pair in @(@('走 idx_alarm_time', $sqlWithIndex), @('IGNORE INDEX', $sqlNoIndex))) {
+# 深分页（跳 20 万行）：索引帮不上忙——LIMIT 200000,20 要按顺序取出 20 万行并回表取 code，
+# 回表成本盖过了索引的排序收益，两条 SQL 耗时接近。这正是列表要另提供游标分页的原因。
+$deepWithIndex = 'SELECT id, code, alarm_time FROM biz_alarm WHERE alarm_time < NOW() ORDER BY alarm_time DESC LIMIT 200000, 20'
+$deepNoIndex = 'SELECT id, code, alarm_time FROM biz_alarm IGNORE INDEX (idx_alarm_time) WHERE alarm_time < NOW() ORDER BY alarm_time DESC LIMIT 200000, 20'
+foreach ($pair in @(@('走 idx_alarm_time', $deepWithIndex), @('IGNORE INDEX', $deepNoIndex))) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $null = Invoke-Sql $pair[1]
     $sw.Stop()
-    Add-Row '深分页 SQL' $pair[0] ("{0} ms" -f $sw.ElapsedMilliseconds)
+    Add-Row '深分页 SQL（跳 20 万行）' $pair[0] ("{0} ms" -f $sw.ElapsedMilliseconds)
+}
+
+# 时间范围查询（近 1 日取 20 条）：索引把扫描范围从 100 万行缩到窗口内几千行，差距才体现出来
+$rangeWithIndex = 'SELECT id, code, alarm_time FROM biz_alarm WHERE alarm_time >= NOW() - INTERVAL 1 DAY AND alarm_time < NOW() ORDER BY alarm_time DESC LIMIT 20'
+$rangeNoIndex = 'SELECT id, code, alarm_time FROM biz_alarm IGNORE INDEX (idx_alarm_time) WHERE alarm_time >= NOW() - INTERVAL 1 DAY AND alarm_time < NOW() ORDER BY alarm_time DESC LIMIT 20'
+foreach ($pair in @(@('走 idx_alarm_time', $rangeWithIndex), @('IGNORE INDEX', $rangeNoIndex))) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $null = Invoke-Sql $pair[1]
+    $sw.Stop()
+    Add-Row '范围查询 SQL（近 1 日）' $pair[0] ("{0} ms" -f $sw.ElapsedMilliseconds)
 }
 
 # ------------------------------------------------------------
-# 6. 百万行导出
+# 6. 聚合 SQL（数据库侧，V5 覆盖索引与 SQL 改写后的对照项）
+# ------------------------------------------------------------
+Write-Output ''
+Write-Output '== 5. 聚合 SQL（覆盖索引 + 改写后） =='
+$aggSqls = @(
+    @{ n = '类型分布'; d = 'GROUP BY alarm_type，V5 前 137632 ms'; q = 'SELECT a.alarm_type, COUNT(*) FROM biz_alarm a WHERE a.del_flag = 0 GROUP BY a.alarm_type' },
+    @{ n = '状态分布'; d = 'GROUP BY status，V5 前 119340 ms'; q = 'SELECT a.status, COUNT(*) FROM biz_alarm a WHERE a.del_flag = 0 GROUP BY a.status' },
+    @{ n = '来源分布'; d = 'GROUP BY source，V5 前 12381 ms'; q = 'SELECT a.source, COUNT(*) FROM biz_alarm a WHERE a.del_flag = 0 GROUP BY a.source' },
+    @{ n = '列表总数'; d = 'COUNT(*) + del_flag，V5 前 11236 ms'; q = 'SELECT COUNT(*) FROM biz_alarm a WHERE a.del_flag = 0' },
+    @{ n = '场所聚合（7 日）'; d = '预警规则 PLACE_RISK 指标，与改写前同口径，改写前 20565 ms'; q = "SELECT p.id AS objectId, p.name AS name, p.code AS code, p.place_type AS category, p.dept_id AS deptId, d.name AS deptName, COUNT(a.id) AS metricValue, SUBSTRING_INDEX(GROUP_CONCAT(a.id ORDER BY a.alarm_time DESC), ',', 20) AS sampleIds FROM biz_alarm a INNER JOIN biz_place p ON p.id = a.place_id AND p.del_flag = 0 AND p.status = '0' LEFT JOIN sys_dept d ON d.id = p.dept_id AND d.del_flag = 0 WHERE a.del_flag = 0 AND a.place_id IS NOT NULL AND a.alarm_time >= NOW() - INTERVAL 7 DAY AND a.alarm_time < NOW() GROUP BY p.id, p.name, p.code, p.place_type, p.dept_id, d.name HAVING COUNT(a.id) > 0" }
+)
+foreach ($agg in $aggSqls) {
+    $sqlText = $agg.q
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $null = Invoke-Sql $sqlText
+    $sw.Stop()
+    Add-Row "聚合 SQL：$($agg.n)" $agg.d ("{0} ms" -f $sw.ElapsedMilliseconds)
+}
+
+# ------------------------------------------------------------
+# 7. 百万行导出
 # ------------------------------------------------------------
 if (-not $SkipExport) {
     Write-Output ''
-    Write-Output '== 5. 百万行流式导出（耗时较长） =='
+    Write-Output '== 6. 百万行流式导出（耗时较长） =='
     $benchDir = Join-Path $root '.bench'
     if (-not (Test-Path $benchDir)) { New-Item -ItemType Directory -Path $benchDir | Out-Null }
     $file = Join-Path $benchDir 'alarm-export.xlsx'
@@ -145,7 +177,7 @@ if (-not $SkipExport) {
 }
 
 # ------------------------------------------------------------
-# 7. 输出结果
+# 8. 输出结果
 # ------------------------------------------------------------
 $outFile = Join-Path $PSScriptRoot 'benchmark-result.md'
 $md = @('# 性能压测结果', '', "生成时间：$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')", '', '| 项目 | 说明 | 结果 |', '|---|---|---|')

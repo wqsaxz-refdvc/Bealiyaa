@@ -1,0 +1,23 @@
+-- ============================================================
+-- V6：去掉 V5 的宽索引 idx_alarm_del_dept_time
+--
+-- 背景：V5 为了让「汇总 / 列表总数 / 部门排行」也能走索引内扫描，加了
+--   idx_alarm_del_dept_time (del_flag, dept_id, alarm_time, status)。
+--   复测时发现它反而拖慢了驾驶舱：这条索引以 del_flag 打头，
+--   任何带 WHERE del_flag = 0 的聚合都会被优化器当成 ref 访问的首选
+--   （EXPLAIN: type=ref, key=idx_alarm_del_dept_time, rows=480529），
+--   但它不含 alarm_type / source，于是「类型分布」从覆盖索引的索引内扫描
+--   退化成回表 48 万行：实测 179824 ms，比加索引之前（137632 ms）还慢。
+--
+-- 结论：del_flag 打头的宽索引会「劫持」分组列上的窄覆盖索引，得不偿失。
+--   去掉之后三条分布查询回到各自的窄覆盖索引（EXPLAIN: Using index）：
+--   类型分布 137632 → 1666 ms，状态分布 119340 → 1822 ms，来源分布 12381 → 1619 ms；
+--   列表 COUNT(*) 走 idx_alarm_status_del 的 skip scan，11236 → 1518 ms；
+--   驾驶舱冷启动 290170 ms → 约 18 s。
+--
+-- 代价：汇总（4482 ms）与部门排行（6323 ms）仍是全表扫描。
+--   真正的解法是预聚合表（按天 / 按部门定时汇总），列为后续改进项，
+--   详见 docs/性能优化说明.md。
+-- ============================================================
+
+ALTER TABLE biz_alarm DROP INDEX idx_alarm_del_dept_time;

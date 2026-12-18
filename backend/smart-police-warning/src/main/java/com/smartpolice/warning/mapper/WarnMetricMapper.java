@@ -12,7 +12,7 @@ import java.util.List;
  *
  * <p>预警模块不依赖 biz 模块的实体与 Service，指标统计直接以 SQL 读取 {@code biz_*} 表，
  * 避免与业务模块产生编译期耦合；所有查询都带时间范围条件，命中
- * {@code idx_alarm_place_time}、{@code idx_alarm_time}、{@code idx_person_type_risk} 等索引。
+ * {@code idx_alarm_time}、{@code idx_person_type_risk}、{@code idx_case_person_role} 等索引。
  * 统计区间统一为 {@code [beginTime, endTime)}，左闭右开避免边界重复计数。</p>
  */
 @Mapper

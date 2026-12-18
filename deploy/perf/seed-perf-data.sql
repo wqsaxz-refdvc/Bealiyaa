@@ -23,20 +23,20 @@ SET foreign_key_checks = 0;
 -- ------------------------------------------------------------
 -- 0. 数字表：0..999999
 -- ------------------------------------------------------------
-DROP TEMPORARY TABLE IF EXISTS tmp_digit;
-CREATE TEMPORARY TABLE tmp_digit (d INT UNSIGNED NOT NULL PRIMARY KEY);
-INSERT INTO tmp_digit (d) VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9);
+-- 数字表 0..999999
+-- 用递归 CTE 生成：不能用同一张临时表自连接多次（MySQL 会报 ERROR 1137 Can't reopen table），
+-- 所以这里不再建 tmp_digit 做 6 次 CROSS JOIN。
+SET SESSION cte_max_recursion_depth = 1000001;
 
 DROP TEMPORARY TABLE IF EXISTS tmp_num;
 CREATE TEMPORARY TABLE tmp_num (n INT UNSIGNED NOT NULL PRIMARY KEY);
 INSERT INTO tmp_num (n)
-SELECT d6.d * 100000 + d5.d * 10000 + d4.d * 1000 + d3.d * 100 + d2.d * 10 + d1.d
-FROM tmp_digit d1
-         CROSS JOIN tmp_digit d2
-         CROSS JOIN tmp_digit d3
-         CROSS JOIN tmp_digit d4
-         CROSS JOIN tmp_digit d5
-         CROSS JOIN tmp_digit d6;
+WITH RECURSIVE seq(n) AS (
+    SELECT 0
+    UNION ALL
+    SELECT n + 1 FROM seq WHERE n < 999999
+)
+SELECT n FROM seq;
 
 -- ------------------------------------------------------------
 -- 1. 部门映射：把真实部门ID编号成 0..n-1，便于用取模均匀分配数据

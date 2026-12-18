@@ -16,9 +16,18 @@
 
     <!--
       场所风险：每个场所统计时间窗内的警情数。
-      驱动表为 biz_place（主键/部门/类别索引过滤后），再按
-      biz_alarm.idx_alarm_place_time(place_id, alarm_time) 做 ref + 索引条件下推，
-      时间范围直接落在二级索引上，不需要回表即可过滤大部分数据。
+
+      驱动表是 biz_alarm 而不是 biz_place，这是百万级压测后改的：
+      原写法以 biz_place（5000 行）为驱动表，对每个场所走
+      idx_alarm_place_time(place_id, alarm_time) 的 ref 访问，但 MySQL 只用了前导列 place_id，
+      时间范围退化成索引扫描后的过滤——5000 个场所 × 每个场所约 200 条索引项 ≈ 100 万次索引读，
+      100 万行数据下实测 20.6 秒，而这条规则每 10 分钟就要跑一次。
+
+      改成以 biz_alarm 的时间范围为驱动（走 idx_alarm_time 的 range 扫描），再用主键 eq_ref 关联场所：
+      7 日窗只有约 6400 行警情，代价从「扫全表索引」降到「扫窗口内数据」。
+      结果集与原写法等价：原 LEFT JOIN + HAVING COUNT(a.id) > 0 本来就只保留窗口内有警情的场所，
+      这里用 INNER JOIN + place_id IS NOT NULL 表达同一语义。
+      注意：时间窗很大时（如 8760 小时）驱动表要扫几十万行，此时与原写法代价接近，不会更差。
     -->
     <select id="countPlaceAlarms" resultType="com.smartpolice.warning.engine.MetricItem">
         SELECT p.id AS objectId,
@@ -29,14 +38,15 @@
                d.name AS deptName,
                COUNT(a.id) AS metricValue,
                SUBSTRING_INDEX(GROUP_CONCAT(a.id ORDER BY a.alarm_time DESC), ',', #{sampleSize}) AS sampleIds
-        FROM biz_place p
+        FROM biz_alarm a
+        INNER JOIN biz_place p ON p.id = a.place_id
+            AND p.del_flag = 0
+            AND p.status = '0'
         LEFT JOIN sys_dept d ON d.id = p.dept_id AND d.del_flag = 0
-        LEFT JOIN biz_alarm a ON a.place_id = p.id
-            AND a.del_flag = 0
-            AND a.alarm_time &gt;= #{beginTime}
-            AND a.alarm_time &lt; #{endTime}
-        WHERE p.del_flag = 0
-          AND p.status = '0'
+        WHERE a.del_flag = 0
+          AND a.place_id IS NOT NULL
+          AND a.alarm_time &gt;= #{beginTime}
+          AND a.alarm_time &lt; #{endTime}
         <if test="deptId != null">
             AND p.dept_id = #{deptId}
         </if>
