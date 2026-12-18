@@ -1,0 +1,82 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /api
+
+spring:
+  application:
+    name: smart-police
+  profiles:
+    # local 排在 dev 之后：application-local.yml（已加入 .gitignore）里的数据库密码与密钥
+    # 会覆盖 dev 的默认值；该文件不存在时，local profile 只是一个空 profile，不影响启动
+    active: dev,local
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    encoding: UTF-8
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DB:0}
+      password: ${REDIS_PASSWORD:}
+      timeout: 3s
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    # 关闭 MyBatis 二级缓存：多实例部署下本地缓存无法感知其他节点的数据变更
+    cache-enabled: false
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+      logic-delete-field: delFlag
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: method
+
+logging:
+  charset:
+    console: UTF-8
+    file: UTF-8
+  file:
+    name: logs/smart-police.log
+
+smartpolice:
+  security:
+    # 三个密钥必须通过 application-local.yml 或环境变量提供，启动时校验
+    aes-key: ${AES_KEY:}
+    hmac-key: ${HMAC_KEY:}
+    jwt-secret: ${JWT_SECRET:}
+    access-token-expire: 1800
+    refresh-token-expire: 604800
+    max-login-fail: 5
+    login-lock-seconds: 600
+    # 默认不采信 X-Forwarded-For（可被客户端伪造），仅部署在受控反向代理之后才设为 true
+    trust-forwarded-for: ${TRUST_FORWARDED_FOR:false}
+  cors:
+    allowed-origin-patterns: "*"

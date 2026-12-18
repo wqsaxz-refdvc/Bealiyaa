@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.analysis.mapper.AnalysisMapper">
+
+    <!--
+      ============================ 统计分析报表 SQL ============================
+      约定：
+      1. 所有区间均为左闭右开 [begin, end)，由 Java 侧解析与校验后传入；
+      2. 主表别名与 Mapper 方法的 @DataScope 一致（警情 a / 案件 c / 人员 p / 场所 p / 预警 w），
+         拦截器按登录人数据范围追加过滤条件，统计结果不会越权；
+      3. 所有分组与聚合都在数据库一次完成，Java 侧只做分桶补零与百分比计算，不循环查库；
+      4. 分桶键格式：日 yyyy-MM-dd、周 yyyy-Www（ISO 周）、月 yyyy-MM，与 Java 侧补齐逻辑对齐。
+    -->
+
+    <resultMap id="nameValueMap" type="com.smartpolice.analysis.vo.NameValueVO">
+        <result property="name" column="stat_name"/>
+        <result property="value" column="stat_value"/>
+    </resultMap>
+
+    <resultMap id="trendPointMap" type="com.smartpolice.analysis.vo.TrendPointVO">
+        <result property="date" column="stat_date"/>
+        <result property="count" column="stat_count"/>
+    </resultMap>
+
+    <resultMap id="alarmTypeDeptMap" type="com.smartpolice.analysis.vo.AlarmTypeDeptVO">
+        <result property="alarmType" column="alarm_type"/>
+        <result property="deptId" column="dept_id"/>
+        <result property="deptName" column="dept_name"/>
+        <result property="count" column="alarm_count"/>
+    </resultMap>
+
+    <!-- 趋势分桶表达式：只按枚举值分支选择固定格式串，不存在外部参数拼接 -->
+    <sql id="trendBucketExpr">
+        <choose>
+            <when test="granularity == 'DAY'">DATE_FORMAT(a.alarm_time, '%Y-%m-%d')</when>
+            <when test="granularity == 'WEEK'">DATE_FORMAT(a.alarm_time, '%x-W%v')</when>
+            <otherwise>DATE_FORMAT(a.alarm_time, '%Y-%m')</otherwise>
+        </choose>
+    </sql>
+
+    <!--
+      警情类型分布（可选区间）：
+      带区间时 alarm_time 条件落到 idx_alarm_time 做 range 扫描；
+      不带区间时分组列 alarm_type 与 idx_alarm_type_time 前导列一致，可走索引扫描。
+    -->
+    <select id="selectAlarmTypeDist" resultMap="nameValueMap">
+        SELECT a.alarm_type AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+        <if test="begin != null">
+            AND a.alarm_time &gt;= #{begin}
+        </if>
+        <if test="end != null">
+            AND a.alarm_time &lt; #{end}
+        </if>
+        GROUP BY a.alarm_type
+        ORDER BY stat_value DESC
+    </select>
+
+    <!-- 案件状态分布：分组列 status 与 idx_case_status 一致 -->
+    <select id="selectCaseStatusDist" resultMap="nameValueMap">
+        SELECT c.status AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_case c
+        WHERE c.del_flag = 0
+        GROUP BY c.status
+        ORDER BY stat_value DESC
+    </select>
+
+    <!-- 人员类别分布：分组列 person_type 与 idx_person_type_risk 前导列一致 -->
+    <select id="selectPersonTypeDist" resultMap="nameValueMap">
+        SELECT p.person_type AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_person p
+        WHERE p.del_flag = 0
+        GROUP BY p.person_type
+        ORDER BY stat_value DESC
+    </select>
+
+    <!-- 场所风险分布：分组列 risk_level 与 idx_place_risk 前导列一致 -->
+    <select id="selectPlaceRiskDist" resultMap="nameValueMap">
+        SELECT p.risk_level AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_place p
+        WHERE p.del_flag = 0
+        GROUP BY p.risk_level
+        ORDER BY stat_value DESC
+    </select>
+
+    <!-- 各部门警情数：可选区间；按 dept_id 聚合，与 idx_alarm_dept_time 前导列一致 -->
+    <select id="selectDeptAlarmDist" resultMap="nameValueMap">
+        SELECT COALESCE(d.name, CONCAT('部门#', a.dept_id)) AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_alarm a
+        LEFT JOIN sys_dept d ON d.id = a.dept_id AND d.del_flag = 0
+        WHERE a.del_flag = 0
+        <if test="begin != null">
+            AND a.alarm_time &gt;= #{begin}
+        </if>
+        <if test="end != null">
+            AND a.alarm_time &lt; #{end}
+        </if>
+        GROUP BY a.dept_id, d.name
+        ORDER BY stat_value DESC
+    </select>
+
+    <!-- 警情趋势：区间条件走 idx_alarm_time 范围扫描，再按日/周/月分桶聚合 -->
+    <select id="selectAlarmTrend" resultMap="trendPointMap">
+        SELECT <include refid="trendBucketExpr"/> AS stat_date,
+               COUNT(*) AS stat_count
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+          AND a.alarm_time &gt;= #{begin}
+          AND a.alarm_time &lt; #{end}
+        GROUP BY stat_date
+        ORDER BY stat_date
+    </select>
+
+    <!-- 区间内警情关键指标：一次范围扫描同时算总数、待处理、已结案 -->
+    <select id="selectAlarmRangeSummary" resultType="com.smartpolice.analysis.dto.AlarmRangeSummaryDTO">
+        SELECT COUNT(*) AS alarm_total,
+               COALESCE(SUM(CASE WHEN a.status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_alarms,
+               COALESCE(SUM(CASE WHEN a.status = 'CLOSED' THEN 1 ELSE 0 END), 0) AS closed_alarms
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+          AND a.alarm_time &gt;= #{begin}
+          AND a.alarm_time &lt; #{end}
+    </select>
+
+    <!-- 警情类型 × 部门交叉统计：区间内按 (类型, 部门) 一次分组，前端自行透视成交叉表 -->
+    <select id="selectAlarmTypeDeptCross" resultMap="alarmTypeDeptMap">
+        SELECT a.alarm_type AS alarm_type,
+               a.dept_id AS dept_id,
+               COALESCE(d.name, CONCAT('部门#', a.dept_id)) AS dept_name,
+               COUNT(*) AS alarm_count
+        FROM biz_alarm a
+        LEFT JOIN sys_dept d ON d.id = a.dept_id AND d.del_flag = 0
+        WHERE a.del_flag = 0
+          AND a.alarm_time &gt;= #{begin}
+          AND a.alarm_time &lt; #{end}
+        GROUP BY a.alarm_type, a.dept_id, d.name
+        ORDER BY a.alarm_type, alarm_count DESC
+    </select>
+
+    <!-- 区间内案件总数与结案数：filing_time 条件命中 idx_case_dept_filing(dept_id, filing_time) 或按时间过滤 -->
+    <select id="selectCaseRangeSummary" resultType="com.smartpolice.analysis.dto.CaseRangeSummaryDTO">
+        SELECT COUNT(*) AS case_total,
+               COALESCE(SUM(CASE WHEN c.status = 'CLOSED' THEN 1 ELSE 0 END), 0) AS case_closed
+        FROM biz_case c
+        WHERE c.del_flag = 0
+          AND c.filing_time &gt;= #{begin}
+          AND c.filing_time &lt; #{end}
+    </select>
+
+    <!-- 案件类型与结案率：按 case_type 分组，一次算出总数、已结案数与结案率（%） -->
+    <select id="selectCaseTypeStats" resultType="com.smartpolice.analysis.vo.CaseTypeStatVO">
+        SELECT c.case_type AS case_type,
+               COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN c.status = 'CLOSED' THEN 1 ELSE 0 END), 0) AS closed,
+               ROUND(COALESCE(SUM(CASE WHEN c.status = 'CLOSED' THEN 1 ELSE 0 END), 0) * 100.0 / COUNT(*), 2) AS closure_rate
+        FROM biz_case c
+        WHERE c.del_flag = 0
+          AND c.filing_time &gt;= #{begin}
+          AND c.filing_time &lt; #{end}
+        GROUP BY c.case_type
+        ORDER BY total DESC
+    </select>
+
+    <!--
+      场所警情排行 Top 10：从区间内警情出发，通过 idx_alarm_place_time 的 place_id 关联场所主键，
+      区间条件先缩小警情范围，再按场所聚合，避免扫描全部场所。
+    -->
+    <select id="selectPlaceAlarmRank" resultType="com.smartpolice.analysis.vo.PlaceAlarmVO">
+        SELECT p.id AS place_id,
+               p.name AS place_name,
+               p.place_type AS place_type,
+               p.risk_level AS risk_level,
+               COUNT(*) AS alarm_count
+        FROM biz_alarm a
+        INNER JOIN biz_place p ON p.id = a.place_id AND p.del_flag = 0
+        WHERE a.del_flag = 0
+          AND a.place_id IS NOT NULL
+          AND a.alarm_time &gt;= #{begin}
+          AND a.alarm_time &lt; #{end}
+        GROUP BY p.id, p.name, p.place_type, p.risk_level
+        ORDER BY alarm_count DESC, p.id
+        LIMIT 10
+    </select>
+
+    <!--
+      高频报警时段：按小时分组，只有 24 个分组。
+      SELECT 与 GROUP BY 使用同一个别名 stat_name，满足 ONLY_FULL_GROUP_BY；
+      LPAD 补零后字典序即时间序，ORDER BY 直接复用该别名。
+    -->
+    <select id="selectAlarmPeakHours" resultMap="nameValueMap">
+        SELECT LPAD(HOUR(a.alarm_time), 2, '0') AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+          AND a.alarm_time &gt;= #{begin}
+          AND a.alarm_time &lt; #{end}
+        GROUP BY stat_name
+        ORDER BY stat_name
+    </select>
+
+    <!--
+      预警处置效率（整体）：响应时长 = create_time 到 handle_time，解决时长 = create_time 到 resolve_time。
+      AVG(CASE WHEN 时间非空 THEN 秒差 END) 会忽略 NULL，未处理预警不会把平均值拉低；
+      结果换算成分钟并保留两位小数，无数据时 COALESCE 返回 0。
+    -->
+    <select id="selectWarningEfficiency" resultType="com.smartpolice.analysis.dto.WarningEfficiencyDTO">
+        SELECT COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN w.status IN ('RESOLVED', 'CLOSED') THEN 1 ELSE 0 END), 0) AS resolved,
+               COALESCE(ROUND(AVG(CASE WHEN w.handle_time IS NOT NULL
+                                       THEN TIMESTAMPDIFF(SECOND, w.create_time, w.handle_time) END) / 60, 2), 0) AS avg_response_minutes,
+               COALESCE(ROUND(AVG(CASE WHEN w.resolve_time IS NOT NULL
+                                       THEN TIMESTAMPDIFF(SECOND, w.create_time, w.resolve_time) END) / 60, 2), 0) AS avg_resolve_minutes
+        FROM warn_record w
+        WHERE w.del_flag = 0
+          AND w.create_time &gt;= #{begin}
+          AND w.create_time &lt; #{end}
+    </select>
+
+    <!-- 预警处置效率（按级别）：口径与整体一致，按级别分组并按紧急程度排序 -->
+    <select id="selectWarningEfficiencyByLevel" resultType="com.smartpolice.analysis.vo.WarningLevelStatVO">
+        SELECT w.level AS level,
+               COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN w.status IN ('RESOLVED', 'CLOSED') THEN 1 ELSE 0 END), 0) AS resolved,
+               COALESCE(ROUND(AVG(CASE WHEN w.handle_time IS NOT NULL
+                                       THEN TIMESTAMPDIFF(SECOND, w.create_time, w.handle_time) END) / 60, 2), 0) AS avg_response_minutes,
+               COALESCE(ROUND(AVG(CASE WHEN w.resolve_time IS NOT NULL
+                                       THEN TIMESTAMPDIFF(SECOND, w.create_time, w.resolve_time) END) / 60, 2), 0) AS avg_resolve_minutes
+        FROM warn_record w
+        WHERE w.del_flag = 0
+          AND w.create_time &gt;= #{begin}
+          AND w.create_time &lt; #{end}
+        GROUP BY w.level
+        ORDER BY FIELD(w.level, 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW')
+    </select>
+
+</mapper>

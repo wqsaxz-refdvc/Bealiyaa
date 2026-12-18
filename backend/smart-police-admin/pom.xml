@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.smartpolice</groupId>
+        <artifactId>smart-police</artifactId>
+        <version>1.0.0</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>smart-police-admin</artifactId>
+    <packaging>jar</packaging>
+    <name>smart-police-admin</name>
+    <description>启动模块：应用入口、配置、Flyway 迁移、API 文档</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.smartpolice</groupId>
+            <artifactId>smart-police-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.smartpolice</groupId>
+            <artifactId>smart-police-system</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.smartpolice</groupId>
+            <artifactId>smart-police-biz</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.smartpolice</groupId>
+            <artifactId>smart-police-warning</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.smartpolice</groupId>
+            <artifactId>smart-police-analysis</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-mysql</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+        </dependency>
+        <!-- 运维探针：Docker HEALTHCHECK 与 CI 冒烟测试都依赖 /actuator/health -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

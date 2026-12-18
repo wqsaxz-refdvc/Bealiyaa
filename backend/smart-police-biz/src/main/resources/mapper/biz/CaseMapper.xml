@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.biz.cases.mapper.CaseMapper">
+
+    <!--
+      数据权限：selectCasePage / selectExportBatch 标注了
+      @DataScope(deptAlias = "c", userAlias = "c", userColumn = "officer_id", userIdColumn = true)，
+      拦截器会在 WHERE 后追加 c.dept_id / c.officer_id 过滤条件，因此主表别名必须是 c。
+    -->
+    <sql id="caseColumns">
+        c.id, c.code, c.name, c.case_type, c.filing_time, c.status, c.alarm_id, c.place_id,
+        c.dept_id, c.officer_id, c.amount, c.description, c.close_time, c.create_by, c.create_time, c.remark,
+        a.code AS alarm_code, p.name AS place_name, d.name AS dept_name, o.nick_name AS officer_name
+    </sql>
+
+    <sql id="caseJoins">
+        FROM biz_case c
+        LEFT JOIN biz_alarm a ON a.id = c.alarm_id AND a.del_flag = 0
+        LEFT JOIN biz_place p ON p.id = c.place_id AND p.del_flag = 0
+        LEFT JOIN sys_dept d ON d.id = c.dept_id AND d.del_flag = 0
+        LEFT JOIN sys_user o ON o.id = c.officer_id AND o.del_flag = 0
+    </sql>
+
+    <sql id="caseFilter">
+        <if test="q.code != null and q.code != ''">
+            AND c.code LIKE CONCAT('%', #{q.code}, '%')
+        </if>
+        <if test="q.name != null and q.name != ''">
+            AND c.name LIKE CONCAT('%', #{q.name}, '%')
+        </if>
+        <if test="q.caseType != null and q.caseType != ''">
+            AND c.case_type = #{q.caseType}
+        </if>
+        <if test="q.status != null and q.status != ''">
+            AND c.status = #{q.status}
+        </if>
+        <if test="q.deptId != null">
+            AND (c.dept_id = #{q.deptId} OR FIND_IN_SET(#{q.deptId}, d.ancestors))
+        </if>
+        <if test="q.officerId != null">
+            AND c.officer_id = #{q.officerId}
+        </if>
+        <if test="q.alarmId != null">
+            AND c.alarm_id = #{q.alarmId}
+        </if>
+        <if test="q.beginTime != null">
+            AND c.filing_time &gt;= #{q.beginTime}
+        </if>
+        <if test="q.endTime != null">
+            AND c.filing_time &lt;= #{q.endTime}
+        </if>
+    </sql>
+
+    <select id="selectCasePage" resultType="com.smartpolice.biz.cases.entity.Case">
+        SELECT
+        <include refid="caseColumns"/>
+        <include refid="caseJoins"/>
+        <where>
+            c.del_flag = 0
+            <include refid="caseFilter"/>
+        </where>
+        ORDER BY c.filing_time DESC, c.id DESC
+    </select>
+
+    <select id="selectExportBatch" resultType="com.smartpolice.biz.cases.entity.Case">
+        SELECT
+        <include refid="caseColumns"/>
+        <include refid="caseJoins"/>
+        <where>
+            c.del_flag = 0
+            AND c.id &gt; #{lastId}
+            <include refid="caseFilter"/>
+        </where>
+        ORDER BY c.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectCaseDetail" resultType="com.smartpolice.biz.cases.entity.Case">
+        SELECT
+        <include refid="caseColumns"/>
+        <include refid="caseJoins"/>
+        WHERE c.id = #{id}
+          AND c.del_flag = 0
+    </select>
+
+    <select id="selectPersonsByCaseId" resultType="com.smartpolice.biz.cases.vo.CasePersonVO">
+        SELECT cp.person_id,
+               p.code AS person_code,
+               p.name AS person_name,
+               cp.role_type,
+               cp.remark
+        FROM biz_case_person cp
+                 LEFT JOIN biz_person p ON p.id = cp.person_id AND p.del_flag = 0
+        WHERE cp.case_id = #{caseId}
+        ORDER BY cp.id
+    </select>
+
+</mapper>

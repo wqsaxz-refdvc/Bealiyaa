@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.biz.place.mapper.PlaceMapper">
+
+    <!--
+      场所查询统一使用别名 p：Mapper 方法标注了 @DataScope(deptAlias = "p", userAlias = "p",
+      userColumn = "create_by")，拦截器会向 WHERE 追加 p.dept_id = ? / p.dept_id IN (...) /
+      p.create_by = '?'（场所的「仅本人」按创建人判定）。
+    -->
+
+    <sql id="PlaceColumns">
+        p.id, p.code, p.name, p.place_type, p.address, p.longitude, p.latitude, p.manager, p.phone,
+        p.risk_level, p.is_key, p.alarm_count, p.dept_id, d.name AS dept_name, p.status,
+        p.create_by, p.create_time, p.remark
+    </sql>
+
+    <select id="selectPlacePage" resultType="com.smartpolice.biz.place.entity.Place">
+        SELECT <include refid="PlaceColumns"/>
+        FROM biz_place p
+        LEFT JOIN sys_dept d ON d.id = p.dept_id AND d.del_flag = 0
+        <where>
+            p.del_flag = 0
+            <if test="q.code != null and q.code != ''">
+                AND p.code LIKE CONCAT('%', #{q.code}, '%')
+            </if>
+            <if test="q.name != null and q.name != ''">
+                AND p.name LIKE CONCAT('%', #{q.name}, '%')
+            </if>
+            <if test="q.placeType != null and q.placeType != ''">
+                AND p.place_type = #{q.placeType}
+            </if>
+            <if test="q.riskLevel != null and q.riskLevel != ''">
+                AND p.risk_level = #{q.riskLevel}
+            </if>
+            <if test="q.isKey != null">
+                AND p.is_key = #{q.isKey}
+            </if>
+            <if test="q.deptId != null">
+                AND (p.dept_id = #{q.deptId} OR FIND_IN_SET(#{q.deptId}, d.ancestors))
+            </if>
+            <if test="q.status != null and q.status != ''">
+                AND p.status = #{q.status}
+            </if>
+        </where>
+        ORDER BY p.id DESC
+    </select>
+
+    <select id="selectPlaceAll" resultType="com.smartpolice.biz.place.entity.Place">
+        SELECT <include refid="PlaceColumns"/>
+        FROM biz_place p
+        LEFT JOIN sys_dept d ON d.id = p.dept_id AND d.del_flag = 0
+        WHERE p.del_flag = 0
+        ORDER BY p.id DESC
+    </select>
+
+    <select id="selectPlaceDetail" resultType="com.smartpolice.biz.place.entity.Place">
+        SELECT <include refid="PlaceColumns"/>
+        FROM biz_place p
+        LEFT JOIN sys_dept d ON d.id = p.dept_id AND d.del_flag = 0
+        WHERE p.id = #{id} AND p.del_flag = 0
+    </select>
+
+    <select id="selectExistingNames" resultType="java.lang.String">
+        SELECT p.name
+        FROM biz_place p
+        WHERE p.del_flag = 0
+        <choose>
+            <when test="names != null and names.size() > 0">
+                AND p.name IN
+                <foreach collection="names" item="name" open="(" separator="," close=")">
+                    #{name}
+                </foreach>
+            </when>
+            <otherwise>
+                AND 1 = 0
+            </otherwise>
+        </choose>
+    </select>
+
+</mapper>

@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.analysis.mapper.DashboardMapper">
+
+    <!--
+      ============================ 驾驶舱统计 SQL ============================
+      约定：
+      1. 统计模块只读：全部为 SELECT 聚合查询，不写业务数据；
+      2. 每个查询方法都标注了 @DataScope，主表别名必须与注解一致：
+         警情 a / 案件 c / 人员 p / 场所 p / 物品 i / 预警 w；
+         拦截器会按登录人的数据范围追加 a.dept_id = ? / IN (...) / a.handle_user_id = ? 等条件，
+         保证驾驶舱数字与各业务列表看到的数据范围完全一致；
+      3. 时间边界由 Java 侧算好传入（左闭右开），alarm_time 条件可直接命中
+         idx_alarm_time、idx_alarm_dept_time、idx_alarm_type_time 等索引；
+      4. 分布/排行类查询只返回少量分组，ORDER BY 只对这些小结果集排序。
+    -->
+
+    <resultMap id="nameValueMap" type="com.smartpolice.analysis.vo.NameValueVO">
+        <result property="name" column="stat_name"/>
+        <result property="value" column="stat_value"/>
+    </resultMap>
+
+    <resultMap id="trendPointMap" type="com.smartpolice.analysis.vo.TrendPointVO">
+        <result property="date" column="stat_date"/>
+        <result property="count" column="stat_count"/>
+    </resultMap>
+
+    <!--
+      警情总量 / 今日 / 昨日 / 近7日 / 待处理：一次扫描用条件聚合算完 5 个指标，
+      避免为 5 个数字查 5 次 biz_alarm。总量统计本质需要遍历全部未删除警情，
+      其余带时间窗的指标复用同一次扫描，不额外增加回表次数。
+    -->
+    <select id="selectAlarmSummary" resultType="com.smartpolice.analysis.dto.AlarmSummaryDTO">
+        SELECT COUNT(*) AS total_alarms,
+               COALESCE(SUM(CASE WHEN a.alarm_time &gt;= #{todayStart} AND a.alarm_time &lt; #{tomorrowStart} THEN 1 ELSE 0 END), 0) AS today_alarms,
+               COALESCE(SUM(CASE WHEN a.alarm_time &gt;= #{yesterdayStart} AND a.alarm_time &lt; #{todayStart} THEN 1 ELSE 0 END), 0) AS yesterday_alarms,
+               COALESCE(SUM(CASE WHEN a.alarm_time &gt;= #{weekStart} AND a.alarm_time &lt; #{tomorrowStart} THEN 1 ELSE 0 END), 0) AS week_alarms,
+               COALESCE(SUM(CASE WHEN a.status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_alarms
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+    </select>
+
+    <!-- 案件总数 + 在办案件（已立案、侦查中）；在办口径与案件状态机 FILED → INVESTIGATING → CLOSED 对应 -->
+    <select id="selectCaseSummary" resultType="com.smartpolice.analysis.dto.CaseSummaryDTO">
+        SELECT COUNT(*) AS total_cases,
+               COALESCE(SUM(CASE WHEN c.status IN ('FILED', 'INVESTIGATING') THEN 1 ELSE 0 END), 0) AS ongoing_cases
+        FROM biz_case c
+        WHERE c.del_flag = 0
+    </select>
+
+    <!-- 人员总数 + 重点人员（person_type = KEY_PERSON，走 idx_person_type_risk 的索引扫描即可判定） -->
+    <select id="selectPersonSummary" resultType="com.smartpolice.analysis.dto.PersonSummaryDTO">
+        SELECT COUNT(*) AS total_persons,
+               COALESCE(SUM(CASE WHEN p.person_type = 'KEY_PERSON' THEN 1 ELSE 0 END), 0) AS key_persons
+        FROM biz_person p
+        WHERE p.del_flag = 0
+    </select>
+
+    <!-- 场所总数 + 高风险场所（risk_level = HIGH，命中 idx_place_risk） -->
+    <select id="selectPlaceSummary" resultType="com.smartpolice.analysis.dto.PlaceSummaryDTO">
+        SELECT COUNT(*) AS total_places,
+               COALESCE(SUM(CASE WHEN p.risk_level = 'HIGH' THEN 1 ELSE 0 END), 0) AS high_risk_places
+        FROM biz_place p
+        WHERE p.del_flag = 0
+    </select>
+
+    <select id="countItems" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM biz_item i
+        WHERE i.del_flag = 0
+    </select>
+
+    <!-- 待处理预警 = 未结案预警（active_key 非空的状态集合），结案/关闭后不再计入 -->
+    <select id="selectWarningSummary" resultType="com.smartpolice.analysis.dto.WarningSummaryDTO">
+        SELECT COUNT(*) AS pending_warnings
+        FROM warn_record w
+        WHERE w.del_flag = 0
+          AND w.status IN ('PENDING', 'ASSIGNED', 'PROCESSING', 'REVIEWING')
+    </select>
+
+    <!--
+      近 30 日按日趋势：范围条件落在 idx_alarm_time 上做 range 扫描，
+      只对范围内数据按日期分组；GROUP BY 使用 SELECT 别名，避免重复书写表达式。
+    -->
+    <select id="selectDailyTrend" resultMap="trendPointMap">
+        SELECT DATE_FORMAT(a.alarm_time, '%Y-%m-%d') AS stat_date,
+               COUNT(*) AS stat_count
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+          AND a.alarm_time &gt;= #{begin}
+          AND a.alarm_time &lt; #{end}
+        GROUP BY stat_date
+        ORDER BY stat_date
+    </select>
+
+    <!-- 警情类型分布：分组列与 idx_alarm_type_time 前导列一致，可走索引扫描避免整表排序 -->
+    <select id="selectAlarmTypeDist" resultMap="nameValueMap">
+        SELECT a.alarm_type AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+        GROUP BY a.alarm_type
+        ORDER BY stat_value DESC
+    </select>
+
+    <!-- 警情状态分布：分组列与 idx_alarm_status_level 前导列一致 -->
+    <select id="selectAlarmStatusDist" resultMap="nameValueMap">
+        SELECT a.status AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+        GROUP BY a.status
+        ORDER BY stat_value DESC
+    </select>
+
+    <!-- 警情来源没有单独索引，但只有 5 个分组，一次扫描后仅对 5 行排序，代价远小于多次查询 -->
+    <select id="selectAlarmSourceDist" resultMap="nameValueMap">
+        SELECT a.source AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+        GROUP BY a.source
+        ORDER BY stat_value DESC
+    </select>
+
+    <!-- 各部门警情排行 Top 10：按 dept_id 聚合，部门名通过主键关联 sys_dept 取得 -->
+    <select id="selectDeptAlarmRank" resultMap="nameValueMap">
+        SELECT COALESCE(d.name, CONCAT('部门#', a.dept_id)) AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_alarm a
+        LEFT JOIN sys_dept d ON d.id = a.dept_id AND d.del_flag = 0
+        WHERE a.del_flag = 0
+        GROUP BY a.dept_id, d.name
+        ORDER BY stat_value DESC
+        LIMIT 10
+    </select>
+
+    <!-- 场所风险分布：分组列与 idx_place_risk 前导列一致 -->
+    <select id="selectPlaceRiskDist" resultMap="nameValueMap">
+        SELECT p.risk_level AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_place p
+        WHERE p.del_flag = 0
+        GROUP BY p.risk_level
+        ORDER BY stat_value DESC
+    </select>
+
+    <!-- 案件状态分布：分组列与 idx_case_status 一致 -->
+    <select id="selectCaseStatusDist" resultMap="nameValueMap">
+        SELECT c.status AS stat_name,
+               COUNT(*) AS stat_value
+        FROM biz_case c
+        WHERE c.del_flag = 0
+        GROUP BY c.status
+        ORDER BY stat_value DESC
+    </select>
+
+    <!--
+      最新 10 条警情：ORDER BY alarm_time DESC, id DESC 与 idx_alarm_time(alarm_time) 的
+      InnoDB 物理顺序 (alarm_time, 主键 id) 完全一致，有数据时走索引反向扫描 + LIMIT 提前终止，
+      不需要把整张表排序。不查询 reporter / reporter_phone 等敏感列。
+    -->
+    <select id="selectRecentAlarms" resultType="com.smartpolice.analysis.vo.RecentAlarmVO">
+        SELECT a.id,
+               a.code,
+               a.title,
+               a.alarm_type,
+               a.alarm_time,
+               a.level,
+               a.status,
+               a.address,
+               a.dept_id,
+               d.name AS dept_name
+        FROM biz_alarm a
+        LEFT JOIN sys_dept d ON d.id = a.dept_id AND d.del_flag = 0
+        WHERE a.del_flag = 0
+        ORDER BY a.alarm_time DESC, a.id DESC
+        LIMIT 10
+    </select>
+
+    <!-- 最新 5 条预警：按创建时间倒序；LIMIT 5 让 MySQL 用有界堆排序而不是全量排序 -->
+    <select id="selectRecentWarnings" resultType="com.smartpolice.analysis.vo.RecentWarningVO">
+        SELECT w.id,
+               w.code,
+               w.title,
+               w.rule_name,
+               w.level,
+               w.status,
+               w.dept_id,
+               d.name AS dept_name,
+               w.create_time
+        FROM warn_record w
+        LEFT JOIN sys_dept d ON d.id = w.dept_id AND d.del_flag = 0
+        WHERE w.del_flag = 0
+        ORDER BY w.create_time DESC, w.id DESC
+        LIMIT 5
+    </select>
+
+</mapper>

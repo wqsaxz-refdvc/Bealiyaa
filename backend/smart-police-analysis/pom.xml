@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.smartpolice</groupId>
+        <artifactId>smart-police</artifactId>
+        <version>1.0.0</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>smart-police-analysis</artifactId>
+    <packaging>jar</packaging>
+    <name>smart-police-analysis</name>
+    <description>统计分析：驾驶舱、统计图表、报表与 Excel 导入导出</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.smartpolice</groupId>
+            <artifactId>smart-police-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.smartpolice</groupId>
+            <artifactId>smart-police-system</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.smartpolice</groupId>
+            <artifactId>smart-police-biz</artifactId>
+        </dependency>
+    </dependencies>
+</project>

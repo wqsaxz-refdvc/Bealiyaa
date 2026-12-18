@@ -1,0 +1,13 @@
+# 复制为 application-local.yml 后填入本机配置（该文件不会提交到 git）
+spring:
+  datasource:
+    password: 你的MySQL密码
+
+smartpolice:
+  security:
+    # 16 位，AES-128 密钥
+    aes-key: SmartPoliceAes16
+    # HMAC-SHA256 摘要密钥
+    hmac-key: smart-police-hmac-secret-2026
+    # JWT 签名密钥，不少于 32 位
+    jwt-secret: smart-police-jwt-secret-key-must-be-at-least-32-bytes

@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.biz.alarm.mapper.AlarmMapper">
+
+    <!--
+      警情查询统一使用别名 a：Mapper 方法标注了 @DataScope(deptAlias = "a", userAlias = "a",
+      userColumn = "handle_user_id", userIdColumn = true)，拦截器会向 WHERE 追加
+      a.dept_id = ? / a.dept_id IN (...) / a.handle_user_id = ?。
+      reporter_phone 为 AES 密文列，XML 查询必须显式挂 AesStringTypeHandler 才能在读出时解密。
+    -->
+    <resultMap id="AlarmResultMap" type="com.smartpolice.biz.alarm.entity.Alarm">
+        <id column="id" property="id"/>
+        <result column="code" property="code"/>
+        <result column="title" property="title"/>
+        <result column="alarm_type" property="alarmType"/>
+        <result column="alarm_time" property="alarmTime"/>
+        <result column="place_id" property="placeId"/>
+        <result column="place_name" property="placeName"/>
+        <result column="address" property="address"/>
+        <result column="longitude" property="longitude"/>
+        <result column="latitude" property="latitude"/>
+        <result column="reporter" property="reporter"/>
+        <result column="reporter_phone" property="reporterPhone"
+                typeHandler="com.smartpolice.common.handler.AesStringTypeHandler"/>
+        <result column="reporter_phone_hash" property="reporterPhoneHash"/>
+        <result column="source" property="source"/>
+        <result column="level" property="level"/>
+        <result column="status" property="status"/>
+        <result column="description" property="description"/>
+        <result column="is_warning" property="isWarning"/>
+        <result column="dept_id" property="deptId"/>
+        <result column="dept_name" property="deptName"/>
+        <result column="handle_user_id" property="handleUserId"/>
+        <result column="handle_user_name" property="handleUserName"/>
+        <result column="handle_time" property="handleTime"/>
+        <result column="handle_result" property="handleResult"/>
+        <result column="close_time" property="closeTime"/>
+        <result column="create_by" property="createBy"/>
+        <result column="create_time" property="createTime"/>
+        <result column="remark" property="remark"/>
+    </resultMap>
+
+    <sql id="AlarmColumns">
+        a.id, a.code, a.title, a.alarm_type, a.alarm_time, a.place_id, p.name AS place_name,
+        a.address, a.longitude, a.latitude, a.reporter, a.reporter_phone, a.reporter_phone_hash,
+        a.source, a.level, a.status, a.description, a.is_warning, a.dept_id, d.name AS dept_name,
+        a.handle_user_id, u.nick_name AS handle_user_name, a.handle_time, a.handle_result,
+        a.close_time, a.create_by, a.create_time, a.remark
+    </sql>
+
+    <sql id="AlarmJoins">
+        LEFT JOIN biz_place p ON p.id = a.place_id AND p.del_flag = 0
+        LEFT JOIN sys_dept d ON d.id = a.dept_id AND d.del_flag = 0
+        LEFT JOIN sys_user u ON u.id = a.handle_user_id AND u.del_flag = 0
+    </sql>
+
+    <sql id="AlarmFilters">
+        <if test="q.code != null and q.code != ''">
+            AND a.code LIKE CONCAT('%', #{q.code}, '%')
+        </if>
+        <if test="q.title != null and q.title != ''">
+            AND a.title LIKE CONCAT('%', #{q.title}, '%')
+        </if>
+        <if test="q.alarmType != null and q.alarmType != ''">
+            AND a.alarm_type = #{q.alarmType}
+        </if>
+        <if test="q.level != null and q.level != ''">
+            AND a.level = #{q.level}
+        </if>
+        <if test="q.status != null and q.status != ''">
+            AND a.status = #{q.status}
+        </if>
+        <if test="q.deptId != null">
+            AND (a.dept_id = #{q.deptId} OR FIND_IN_SET(#{q.deptId}, d.ancestors))
+        </if>
+        <if test="q.placeId != null">
+            AND a.place_id = #{q.placeId}
+        </if>
+        <if test="q.beginTimeValue != null">
+            AND a.alarm_time &gt;= #{q.beginTimeValue}
+        </if>
+        <if test="q.endTimeValue != null">
+            AND a.alarm_time &lt;= #{q.endTimeValue}
+        </if>
+        <if test="q.handleUserId != null">
+            AND a.handle_user_id = #{q.handleUserId}
+        </if>
+    </sql>
+
+    <select id="selectAlarmPage" resultMap="AlarmResultMap">
+        SELECT <include refid="AlarmColumns"/>
+        FROM biz_alarm a
+        <include refid="AlarmJoins"/>
+        <where>
+            a.del_flag = 0
+            <include refid="AlarmFilters"/>
+        </where>
+        ORDER BY a.alarm_time DESC, a.id DESC
+    </select>
+
+    <!--
+      游标分页：按 alarm_time DESC, id DESC；下一页条件
+      (alarm_time &lt; lastTime) OR (alarm_time = lastTime AND id &lt; lastId)。
+      LIMIT 由服务层传入（游标页 size+1 用于判断 hasNext，导出批次为 5000）。
+    -->
+    <select id="selectAlarmCursor" resultMap="AlarmResultMap">
+        SELECT <include refid="AlarmColumns"/>
+        FROM biz_alarm a
+        <include refid="AlarmJoins"/>
+        <where>
+            a.del_flag = 0
+            <include refid="AlarmFilters"/>
+            <if test="lastTime != null">
+                AND (a.alarm_time &lt; #{lastTime} OR (a.alarm_time = #{lastTime} AND a.id &lt; #{lastId}))
+            </if>
+        </where>
+        ORDER BY a.alarm_time DESC, a.id DESC
+        LIMIT #{size}
+    </select>
+
+    <select id="selectAlarmOptions" resultType="com.smartpolice.biz.alarm.vo.AlarmOptionVO">
+        SELECT a.id, a.code, a.title
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+        ORDER BY a.alarm_time DESC, a.id DESC
+        LIMIT 200
+    </select>
+
+    <select id="selectAlarmDetail" resultMap="AlarmResultMap">
+        SELECT <include refid="AlarmColumns"/>
+        FROM biz_alarm a
+        <include refid="AlarmJoins"/>
+        WHERE a.id = #{id} AND a.del_flag = 0
+    </select>
+
+</mapper>

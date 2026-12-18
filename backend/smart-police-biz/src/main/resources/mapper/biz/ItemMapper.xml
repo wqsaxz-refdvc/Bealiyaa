@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.biz.item.mapper.ItemMapper">
+
+    <sql id="itemColumns">
+        i.id,
+        i.code,
+        i.name,
+        i.item_type,
+        i.quantity,
+        i.value,
+        i.status,
+        i.case_id,
+        i.dept_id,
+        i.keeper,
+        i.register_time,
+        i.create_by,
+        i.create_time,
+        i.remark,
+        c.name AS case_name,
+        d.name AS dept_name
+    </sql>
+
+    <sql id="itemFilter">
+        <if test="q.code != null and q.code != ''">
+            AND i.code LIKE CONCAT('%', #{q.code}, '%')
+        </if>
+        <if test="q.name != null and q.name != ''">
+            AND i.name LIKE CONCAT('%', #{q.name}, '%')
+        </if>
+        <if test="q.itemType != null and q.itemType != ''">
+            AND i.item_type = #{q.itemType}
+        </if>
+        <if test="q.status != null and q.status != ''">
+            AND i.status = #{q.status}
+        </if>
+        <if test="q.caseId != null">
+            AND i.case_id = #{q.caseId}
+        </if>
+        <if test="q.deptId != null">
+            AND (i.dept_id = #{q.deptId} OR FIND_IN_SET(#{q.deptId}, d.ancestors))
+        </if>
+    </sql>
+
+    <!--
+      数据权限：Mapper 方法标注了 @DataScope(deptAlias = "i", userAlias = "i", userColumn = "create_by")，
+      拦截器会按登录人的数据范围追加 i.dept_id = ? / IN (...) / i.create_by = ?，
+      因此主表别名必须固定为 i。排序按主键升序走聚簇索引，避免额外排序。
+    -->
+    <select id="selectItemPage" resultType="com.smartpolice.biz.item.entity.Item">
+        SELECT
+        <include refid="itemColumns"/>
+        FROM biz_item i
+        LEFT JOIN biz_case c ON c.id = i.case_id AND c.del_flag = 0
+        LEFT JOIN sys_dept d ON d.id = i.dept_id AND d.del_flag = 0
+        <where>
+            i.del_flag = 0
+            <include refid="itemFilter"/>
+        </where>
+        ORDER BY i.id
+    </select>
+
+    <!-- 详情按 ID 访问，数据可见性由 Service 调用 SecurityUtils.assertDeptVisible 后置校验 -->
+    <select id="selectItemDetail" resultType="com.smartpolice.biz.item.entity.Item">
+        SELECT
+        <include refid="itemColumns"/>
+        FROM biz_item i
+        LEFT JOIN biz_case c ON c.id = i.case_id AND c.del_flag = 0
+        LEFT JOIN sys_dept d ON d.id = i.dept_id AND d.del_flag = 0
+        WHERE i.id = #{id}
+          AND i.del_flag = 0
+    </select>
+
+</mapper>

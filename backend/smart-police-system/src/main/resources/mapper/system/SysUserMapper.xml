@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.system.mapper.SysUserMapper">
+
+    <!--
+      数据权限：方法上标注了 @DataScope(deptAlias = "u")，拦截器会按登录人的数据范围
+      在 WHERE 后追加 u.dept_id = ? / IN (...) / u.id = ?，因此这里必须使用别名 u。
+      排序固定为 id 升序：左前缀匹配 idx_user_dept 之外的主键扫描，避免 filesort 抖动。
+    -->
+    <select id="selectUserPage" resultType="com.smartpolice.system.domain.entity.SysUser">
+        SELECT u.id,
+               u.dept_id,
+               u.username,
+               u.nick_name,
+               u.police_no,
+               u.phone,
+               u.email,
+               u.sex,
+               u.status,
+               u.login_ip,
+               u.login_time,
+               u.create_time,
+               u.remark,
+               d.name AS dept_name
+        FROM sys_user u
+                 LEFT JOIN sys_dept d ON d.id = u.dept_id AND d.del_flag = 0
+        <where>
+            u.del_flag = 0
+            <if test="q.username != null and q.username != ''">
+                AND u.username LIKE CONCAT('%', #{q.username}, '%')
+            </if>
+            <if test="q.nickName != null and q.nickName != ''">
+                AND u.nick_name LIKE CONCAT('%', #{q.nickName}, '%')
+            </if>
+            <if test="q.phone != null and q.phone != ''">
+                AND u.phone LIKE CONCAT('%', #{q.phone}, '%')
+            </if>
+            <if test="q.status != null and q.status != ''">
+                AND u.status = #{q.status}
+            </if>
+            <if test="q.deptId != null">
+                AND (u.dept_id = #{q.deptId} OR FIND_IN_SET(#{q.deptId}, d.ancestors))
+            </if>
+        </where>
+        ORDER BY u.id
+    </select>
+
+</mapper>

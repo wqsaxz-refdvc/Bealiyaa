@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.biz.person.mapper.PersonMapper">
+
+    <!--
+      实体上的 autoResultMap 只对 BaseMapper 内置方法生效；自定义 XML 必须显式声明 typeHandler，
+      否则 id_number / phone 密文列会被当成明文直接返回。
+    -->
+    <resultMap id="PersonResultMap" type="com.smartpolice.biz.person.entity.Person">
+        <id column="id" property="id"/>
+        <result column="code" property="code"/>
+        <result column="name" property="name"/>
+        <result column="gender" property="gender"/>
+        <result column="id_number" property="idNumber"
+                typeHandler="com.smartpolice.common.handler.AesStringTypeHandler"/>
+        <result column="id_number_hash" property="idNumberHash"/>
+        <result column="phone" property="phone"
+                typeHandler="com.smartpolice.common.handler.AesStringTypeHandler"/>
+        <result column="phone_hash" property="phoneHash"/>
+        <result column="person_type" property="personType"/>
+        <result column="address" property="address"/>
+        <result column="risk_level" property="riskLevel"/>
+        <result column="dept_id" property="deptId"/>
+        <result column="dept_name" property="deptName"/>
+        <result column="remark" property="remark"/>
+        <result column="create_time" property="createTime"/>
+    </resultMap>
+
+    <sql id="personColumns">
+        p.id,
+        p.code,
+        p.name,
+        p.gender,
+        p.id_number,
+        p.id_number_hash,
+        p.phone,
+        p.phone_hash,
+        p.person_type,
+        p.address,
+        p.risk_level,
+        p.dept_id,
+        p.create_time,
+        p.remark,
+        d.name AS dept_name
+    </sql>
+
+    <!-- 敏感字段只支持精确匹配：idNumber / phone 在服务层换算为摘要后走 *_hash 列 -->
+    <sql id="personFilter">
+        <if test="q.code != null and q.code != ''">
+            AND p.code LIKE CONCAT('%', #{q.code}, '%')
+        </if>
+        <if test="q.name != null and q.name != ''">
+            AND p.name LIKE CONCAT('%', #{q.name}, '%')
+        </if>
+        <if test="q.idNumberHash != null and q.idNumberHash != ''">
+            AND p.id_number_hash = #{q.idNumberHash}
+        </if>
+        <if test="q.phoneHash != null and q.phoneHash != ''">
+            AND p.phone_hash = #{q.phoneHash}
+        </if>
+        <if test="q.personType != null and q.personType != ''">
+            AND p.person_type = #{q.personType}
+        </if>
+        <if test="q.riskLevel != null and q.riskLevel != ''">
+            AND p.risk_level = #{q.riskLevel}
+        </if>
+        <if test="q.deptId != null">
+            AND (p.dept_id = #{q.deptId} OR FIND_IN_SET(#{q.deptId}, d.ancestors))
+        </if>
+    </sql>
+
+    <!--
+      数据权限：Mapper 方法标注了 @DataScope(deptAlias = "p", userAlias = "p", userColumn = "create_by")，
+      拦截器会按登录人的数据范围追加 p.dept_id = ? / IN (...) / p.create_by = ?，
+      因此主表别名必须固定为 p。排序按主键升序走聚簇索引，避免额外排序。
+    -->
+    <select id="selectPersonPage" resultMap="PersonResultMap">
+        SELECT
+        <include refid="personColumns"/>
+        FROM biz_person p
+        LEFT JOIN sys_dept d ON d.id = p.dept_id AND d.del_flag = 0
+        <where>
+            p.del_flag = 0
+            <include refid="personFilter"/>
+        </where>
+        ORDER BY p.id
+    </select>
+
+    <!-- 导出按主键游标分批读取（p.id > lastId），每批数量由服务层控制（<= 5000） -->
+    <select id="selectExportBatch" resultMap="PersonResultMap">
+        SELECT
+        <include refid="personColumns"/>
+        FROM biz_person p
+        LEFT JOIN sys_dept d ON d.id = p.dept_id AND d.del_flag = 0
+        <where>
+            p.del_flag = 0
+            AND p.id &gt; #{lastId}
+            <include refid="personFilter"/>
+        </where>
+        ORDER BY p.id
+        LIMIT #{limit}
+    </select>
+
+    <!--
+      uk_person_id_hash 唯一索引覆盖逻辑删除的行，查重时不能过滤 del_flag，
+      否则被删除人员占用的摘要会在插入时直接触发数据库唯一键异常。
+    -->
+    <select id="countByIdNumberHash" resultType="long">
+        SELECT COUNT(1)
+        FROM biz_person
+        WHERE id_number_hash = #{hash}
+        <if test="excludeId != null">
+            AND id != #{excludeId}
+        </if>
+    </select>
+
+    <!-- 手机号没有唯一索引，只对未删除数据查重 -->
+    <select id="countByPhoneHash" resultType="long">
+        SELECT COUNT(1)
+        FROM biz_person
+        WHERE phone_hash = #{hash}
+          AND del_flag = 0
+        <if test="excludeId != null">
+            AND id != #{excludeId}
+        </if>
+    </select>
+
+    <!-- biz_case_person 没有逻辑删除列，案件删除时会物理清理关联行 -->
+    <select id="countCaseRelation" resultType="long">
+        SELECT COUNT(1)
+        FROM biz_case_person
+        WHERE person_id = #{personId}
+    </select>
+
+</mapper>

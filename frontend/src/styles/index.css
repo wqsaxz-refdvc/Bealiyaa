@@ -1,0 +1,280 @@
+/* ========== 主题变量 ========== */
+:root {
+  /* Element Plus 主色统一为警务蓝 */
+  --el-color-primary: #1f5fdb;
+  --el-color-primary-light-3: #5786e8;
+  --el-color-primary-light-5: #86a9f0;
+  --el-color-primary-light-7: #b6cbf7;
+  --el-color-primary-light-8: #cddcfa;
+  --el-color-primary-light-9: #e8effd;
+  --el-color-primary-dark-2: #184db3;
+  --el-border-radius-base: 6px;
+
+  --sp-sidebar-width: 224px;
+  --sp-sidebar-collapsed-width: 64px;
+  --sp-header-height: 56px;
+  --sp-sidebar-bg: #0f1f35;
+  --sp-sidebar-bg-deep: #0a1627;
+  --sp-page-bg: #f2f4f8;
+  --sp-card-radius: 10px;
+  --sp-text-primary: #1f2d3d;
+  --sp-text-secondary: #526176;
+  --sp-text-muted: #8a97a8;
+  --sp-border-color: #e6eaf0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  font-size: 14px;
+  color: var(--sp-text-primary);
+  background: var(--sp-page-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* 细滚动条，避免 1366×768 下表格横向滚动条过于突兀 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c8d1dd;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #aab6c6;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ========== 通用页面布局 ========== */
+.page-container {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.page-card {
+  background: #fff;
+  border-radius: var(--sp-card-radius);
+  box-shadow: 0 1px 4px rgba(15, 31, 53, 0.06);
+  padding: 16px;
+}
+
+.table-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px;
+  background: #fff;
+  border-radius: var(--sp-card-radius);
+  box-shadow: 0 1px 4px rgba(15, 31, 53, 0.06);
+}
+
+.table-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.table-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--sp-text-primary);
+}
+
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+/* ========== 文本与标签辅助类 ========== */
+.text-muted {
+  color: var(--sp-text-muted);
+}
+
+.text-secondary {
+  color: var(--sp-text-secondary);
+}
+
+.text-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-text {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f4f6fa;
+  color: #3d4f66;
+  font-family: Consolas, Monaco, 'Courier New', monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.icon-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.form-tip {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--sp-text-muted);
+}
+
+/* 让 Element Plus 的表格头部和卡片风格统一 */
+.el-table {
+  --el-table-header-bg-color: #f6f8fb;
+  --el-table-header-text-color: #334155;
+  --el-table-row-hover-bg-color: #f5f8ff;
+  --el-table-border-color: #edf0f5;
+  border-radius: 6px;
+}
+
+.el-table th.el-table__cell {
+  font-weight: 600;
+}
+
+.el-dialog {
+  border-radius: 12px !important;
+  max-width: calc(100vw - 32px);
+}
+
+.el-dialog__header {
+  margin-right: 0;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #eef1f6;
+}
+
+.el-dialog__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--sp-text-primary);
+}
+
+.el-dialog__body {
+  padding-top: 18px;
+  padding-bottom: 12px;
+}
+
+.el-message-box {
+  max-width: calc(100vw - 32px);
+  border-radius: 10px;
+}
+
+.el-pagination.is-background .el-pager li {
+  border-radius: 6px;
+}
+
+/* 表格操作列：统一按钮间距，避免 Element Plus 相邻按钮默认的 12px 左外边距导致换行 */
+.table-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.table-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+.table-actions .el-button.is-link {
+  height: auto;
+  padding: 2px 0;
+}
+
+/* 侧边栏折叠时，子菜单弹层的深色样式（弹层挂载在 body 下，不能用 scoped 样式） */
+.sidebar-submenu-popper {
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 8px !important;
+}
+
+.sidebar-submenu-popper .el-menu--popup {
+  min-width: 168px;
+  padding: 6px;
+  background: #0f1f35 !important;
+}
+
+.sidebar-submenu-popper .el-menu-item {
+  height: 40px;
+  padding: 0 14px !important;
+  line-height: 40px;
+  color: #b9c7dc !important;
+  border-radius: 6px;
+}
+
+.sidebar-submenu-popper .el-menu-item:hover {
+  color: #fff !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+.sidebar-submenu-popper .el-menu-item.is-active {
+  color: #fff !important;
+  background: linear-gradient(90deg, #2563eb, #1d4ed8) !important;
+}
+
+/* 图标选择器选项 */
+.icon-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  color: var(--sp-text-secondary);
+}
+
+/* 路由切换过渡 */
+.fade-transform-enter-active,
+.fade-transform-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.fade-transform-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.fade-transform-leave-to {
+  opacity: 0;
+}

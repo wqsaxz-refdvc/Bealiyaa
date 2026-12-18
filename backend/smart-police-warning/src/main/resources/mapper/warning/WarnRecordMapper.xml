@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.warning.mapper.WarnRecordMapper">
+
+    <!-- 预警记录公共列：规则编码/名称取自记录上的快照，关联表只补部门与人员姓名 -->
+    <sql id="recordColumns">
+        w.id,
+        w.code,
+        w.rule_id,
+        w.rule_code,
+        w.rule_name,
+        w.title,
+        w.level,
+        w.status,
+        w.dedup_key,
+        w.content,
+        w.payload,
+        w.related_alarm_id,
+        w.related_place_id,
+        w.related_person_id,
+        w.dept_id,
+        w.assignee_id,
+        w.handle_user_id,
+        w.handle_note,
+        w.handle_time,
+        w.resolve_time,
+        w.remark,
+        w.create_by,
+        w.create_time,
+        w.update_by,
+        w.update_time,
+        d.name AS dept_name,
+        au.nick_name AS assignee_name,
+        hu.nick_name AS handle_user_name
+    </sql>
+
+    <!--
+      数据权限：Mapper 方法上标注了 @DataScope(deptAlias = "w", userAlias = "w",
+      userColumn = "assignee_id", userIdColumn = true)，拦截器会在 WHERE 后追加
+      w.dept_id = ? / w.dept_id IN (...) / w.assignee_id = ?，因此主表别名必须为 w。
+      排序按 create_time DESC, id DESC：列表页按时间倒序，主键兜底保证同一秒内分页稳定。
+    -->
+    <select id="selectRecordPage" resultType="com.smartpolice.warning.entity.WarnRecord">
+        SELECT
+        <include refid="recordColumns"/>
+        FROM warn_record w
+        LEFT JOIN sys_dept d ON d.id = w.dept_id AND d.del_flag = 0
+        LEFT JOIN sys_user au ON au.id = w.assignee_id AND au.del_flag = 0
+        LEFT JOIN sys_user hu ON hu.id = w.handle_user_id AND hu.del_flag = 0
+        <where>
+            w.del_flag = 0
+            <if test="q.code != null and q.code != ''">
+                AND w.code LIKE CONCAT('%', #{q.code}, '%')
+            </if>
+            <if test="q.ruleId != null">
+                AND w.rule_id = #{q.ruleId}
+            </if>
+            <if test="q.level != null and q.level != ''">
+                AND w.level = #{q.level}
+            </if>
+            <if test="q.status != null and q.status != ''">
+                AND w.status = #{q.status}
+            </if>
+            <if test="q.deptId != null">
+                AND w.dept_id = #{q.deptId}
+            </if>
+            <if test="q.assigneeId != null">
+                AND w.assignee_id = #{q.assigneeId}
+            </if>
+            <if test="q.beginTime != null">
+                AND w.create_time &gt;= #{q.beginTime}
+            </if>
+            <if test="q.endTime != null">
+                AND w.create_time &lt;= #{q.endTime}
+            </if>
+        </where>
+        ORDER BY w.create_time DESC, w.id DESC
+    </select>
+
+    <select id="selectRecordDetail" resultType="com.smartpolice.warning.entity.WarnRecord">
+        SELECT
+        <include refid="recordColumns"/>
+        FROM warn_record w
+        LEFT JOIN sys_dept d ON d.id = w.dept_id AND d.del_flag = 0
+        LEFT JOIN sys_user au ON au.id = w.assignee_id AND au.del_flag = 0
+        LEFT JOIN sys_user hu ON hu.id = w.handle_user_id AND hu.del_flag = 0
+        WHERE w.id = #{id}
+          AND w.del_flag = 0
+    </select>
+
+</mapper>

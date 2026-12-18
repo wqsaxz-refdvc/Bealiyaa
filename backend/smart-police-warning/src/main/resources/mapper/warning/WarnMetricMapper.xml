@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.warning.mapper.WarnMetricMapper">
+
+    <!--
+      ============================ 指标统计 SQL ============================
+      约定：
+      1. 统计区间为 [beginTime, endTime)，左闭右开；
+      2. 只统计未逻辑删除的数据（del_flag = 0）；
+      3. 是否达到阈值不在这里判断，SQL 只负责给出每个对象的统计值，
+         由 Java 侧共用的 MetricComparator 按 compare_op / threshold 判断，
+         这样同一条 SQL 可以服务 GT / GTE / LT / LTE / EQ 任意运算符；
+      4. GROUP_CONCAT 只用于取最多 sampleSize 个样本 ID 作为溯源证据，
+         SUBSTRING_INDEX 截断后填充到 payload，不参与业务判断。
+    -->
+
+    <!--
+      场所风险：每个场所统计时间窗内的警情数。
+      驱动表为 biz_place（主键/部门/类别索引过滤后），再按
+      biz_alarm.idx_alarm_place_time(place_id, alarm_time) 做 ref + 索引条件下推，
+      时间范围直接落在二级索引上，不需要回表即可过滤大部分数据。
+    -->
+    <select id="countPlaceAlarms" resultType="com.smartpolice.warning.engine.MetricItem">
+        SELECT p.id AS objectId,
+               p.name AS name,
+               p.code AS code,
+               p.place_type AS category,
+               p.dept_id AS deptId,
+               d.name AS deptName,
+               COUNT(a.id) AS metricValue,
+               SUBSTRING_INDEX(GROUP_CONCAT(a.id ORDER BY a.alarm_time DESC), ',', #{sampleSize}) AS sampleIds
+        FROM biz_place p
+        LEFT JOIN sys_dept d ON d.id = p.dept_id AND d.del_flag = 0
+        LEFT JOIN biz_alarm a ON a.place_id = p.id
+            AND a.del_flag = 0
+            AND a.alarm_time &gt;= #{beginTime}
+            AND a.alarm_time &lt; #{endTime}
+        WHERE p.del_flag = 0
+          AND p.status = '0'
+        <if test="deptId != null">
+            AND p.dept_id = #{deptId}
+        </if>
+        <if test="placeType != null and placeType != ''">
+            AND p.place_type = #{placeType}
+        </if>
+        GROUP BY p.id, p.name, p.code, p.place_type, p.dept_id, d.name
+        HAVING COUNT(a.id) &gt; 0
+    </select>
+
+    <!--
+      重点人员涉案：重点人员（person_type = KEY_PERSON）在时间窗内作为嫌疑人（role_type = SUSPECT）
+      关联的案件数。biz_case_person 的 uk_case_person_role(case_id, person_id, role_type) 保证
+      同一人员同一案件同一角色只有一行，因此按 c.id 计数不会重复。
+      计划：biz_person 走 idx_person_type_risk → biz_case_person 走 idx_cp_person →
+      biz_case 走主键 eq_ref，再过滤 filing_time。
+    -->
+    <select id="countPersonSuspectCases" resultType="com.smartpolice.warning.engine.MetricItem">
+        SELECT p.id AS objectId,
+               p.name AS name,
+               p.code AS code,
+               p.person_type AS category,
+               p.dept_id AS deptId,
+               d.name AS deptName,
+               COUNT(c.id) AS metricValue,
+               SUBSTRING_INDEX(GROUP_CONCAT(c.id ORDER BY c.filing_time DESC), ',', #{sampleSize}) AS sampleIds
+        FROM biz_person p
+        INNER JOIN sys_dept d ON d.id = p.dept_id AND d.del_flag = 0
+        INNER JOIN biz_case_person cp ON cp.person_id = p.id AND cp.role_type = 'SUSPECT'
+        INNER JOIN biz_case c ON c.id = cp.case_id
+            AND c.del_flag = 0
+            AND c.filing_time &gt;= #{beginTime}
+            AND c.filing_time &lt; #{endTime}
+        WHERE p.del_flag = 0
+          AND p.person_type = 'KEY_PERSON'
+        <if test="deptId != null">
+            AND p.dept_id = #{deptId}
+        </if>
+        GROUP BY p.id, p.name, p.code, p.person_type, p.dept_id, d.name
+        HAVING COUNT(c.id) &gt; 0
+    </select>
+
+    <!--
+      警情频率：按接警部门统计时间窗内的警情总量或紧急警情数。
+      时间范围走 biz_alarm.idx_alarm_time(alarm_time) 的 range 扫描；
+      scope_type = DEPT 时额外命中 idx_alarm_dept_time(dept_id, alarm_time)。
+    -->
+    <select id="countDeptAlarms" resultType="com.smartpolice.warning.engine.MetricItem">
+        SELECT a.dept_id AS objectId,
+               d.name AS name,
+               a.dept_id AS deptId,
+               d.name AS deptName,
+               COUNT(a.id) AS metricValue,
+               SUBSTRING_INDEX(GROUP_CONCAT(a.id ORDER BY a.alarm_time DESC), ',', #{sampleSize}) AS sampleIds
+        FROM biz_alarm a
+        INNER JOIN sys_dept d ON d.id = a.dept_id AND d.del_flag = 0
+        WHERE a.del_flag = 0
+          AND a.alarm_time &gt;= #{beginTime}
+          AND a.alarm_time &lt; #{endTime}
+        <if test="urgentOnly">
+            AND a.level = 'URGENT'
+        </if>
+        <if test="deptId != null">
+            AND a.dept_id = #{deptId}
+        </if>
+        GROUP BY a.dept_id, d.name
+        HAVING COUNT(a.id) &gt; 0
+    </select>
+
+    <!--
+      警情聚集：按「报警地址 + 接警部门」聚合时间窗内警情数。
+      时间范围走 biz_alarm.idx_alarm_time(alarm_time) 的 range 扫描；
+      address 列没有索引，聚合分组在内存临时表完成（已在 EXPLAIN 中确认走 idx_alarm_time）。
+      objectId 取该地址警情关联的最大场所 ID，仅作为 related_place_id 的参考，可能为空。
+    -->
+    <select id="countAddressAlarms" resultType="com.smartpolice.warning.engine.MetricItem">
+        SELECT MAX(a.place_id) AS objectId,
+               a.address AS name,
+               a.dept_id AS deptId,
+               d.name AS deptName,
+               COUNT(a.id) AS metricValue,
+               SUBSTRING_INDEX(GROUP_CONCAT(a.id ORDER BY a.alarm_time DESC), ',', #{sampleSize}) AS sampleIds
+        FROM biz_alarm a
+        INNER JOIN sys_dept d ON d.id = a.dept_id AND d.del_flag = 0
+        WHERE a.del_flag = 0
+          AND a.alarm_time &gt;= #{beginTime}
+          AND a.alarm_time &lt; #{endTime}
+        <if test="deptId != null">
+            AND a.dept_id = #{deptId}
+        </if>
+        GROUP BY a.address, a.dept_id, d.name
+        HAVING COUNT(a.id) &gt; 0
+    </select>
+
+</mapper>

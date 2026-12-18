@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.smartpolice.biz.share.mapper.ShareRecordMapper">
+
+    <!--
+      biz_share_record 没有 dept_id 列，不能直接使用按 dept_id 追加条件的 @DataScope；
+      列表按 direction 强制过滤 from_dept_id / to_dept_id = 当前登录人部门，
+      单条访问在服务层做共享双方部门校验。
+    -->
+    <sql id="shareColumns">
+        s.id, s.code, s.from_dept_id, s.to_dept_id, s.data_type, s.data_ids, s.data_count, s.reason, s.status,
+        s.apply_user_id, s.apply_time, s.approve_user_id, s.approve_time, s.approve_note, s.expire_time, s.remark,
+        fd.name AS from_dept_name,
+        td.name AS to_dept_name,
+        au.nick_name AS apply_user_name,
+        pu.nick_name AS approve_user_name
+    </sql>
+
+    <sql id="shareJoins">
+        FROM biz_share_record s
+        LEFT JOIN sys_dept fd ON fd.id = s.from_dept_id AND fd.del_flag = 0
+        LEFT JOIN sys_dept td ON td.id = s.to_dept_id AND td.del_flag = 0
+        LEFT JOIN sys_user au ON au.id = s.apply_user_id AND au.del_flag = 0
+        LEFT JOIN sys_user pu ON pu.id = s.approve_user_id AND pu.del_flag = 0
+    </sql>
+
+    <select id="selectSharePage" resultType="com.smartpolice.biz.share.entity.ShareRecord">
+        SELECT
+        <include refid="shareColumns"/>
+        <include refid="shareJoins"/>
+        <where>
+            s.del_flag = 0
+            <choose>
+                <when test="'APPROVE'.equals(q.direction)">
+                    AND s.to_dept_id = #{deptId}
+                </when>
+                <otherwise>
+                    AND s.from_dept_id = #{deptId}
+                </otherwise>
+            </choose>
+            <if test="q.status != null and q.status != ''">
+                <choose>
+                    <when test="'EXPIRED'.equals(q.status)">
+                        AND s.status IN ('APPROVED', 'RECEIVED')
+                        AND s.expire_time IS NOT NULL
+                        AND s.expire_time &lt; NOW()
+                    </when>
+                    <otherwise>
+                        AND s.status = #{q.status}
+                    </otherwise>
+                </choose>
+            </if>
+            <if test="q.dataType != null and q.dataType != ''">
+                AND s.data_type = #{q.dataType}
+            </if>
+        </where>
+        ORDER BY s.apply_time DESC, s.id DESC
+    </select>
+
+    <select id="selectShareDetail" resultType="com.smartpolice.biz.share.entity.ShareRecord">
+        SELECT
+        <include refid="shareColumns"/>
+        <include refid="shareJoins"/>
+        WHERE s.id = #{id}
+          AND s.del_flag = 0
+    </select>
+
+    <select id="selectAlarmData" resultType="com.smartpolice.biz.share.vo.ShareDataVO">
+        SELECT a.id,
+               a.code,
+               a.title,
+               a.alarm_time AS time,
+               a.alarm_type AS type,
+               a.status,
+               a.dept_id,
+               a.handle_user_id
+        FROM biz_alarm a
+        WHERE a.del_flag = 0
+          AND a.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectCaseData" resultType="com.smartpolice.biz.share.vo.ShareDataVO">
+        SELECT c.id,
+               c.code,
+               c.name,
+               c.case_type AS type,
+               c.status,
+               c.dept_id,
+               c.officer_id
+        FROM biz_case c
+        WHERE c.del_flag = 0
+          AND c.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectPersonData" resultType="com.smartpolice.biz.share.vo.ShareDataVO">
+        SELECT p.id,
+               p.code,
+               p.name,
+               p.dept_id,
+               p.create_by
+        FROM biz_person p
+        WHERE p.del_flag = 0
+          AND p.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectPlaceData" resultType="com.smartpolice.biz.share.vo.ShareDataVO">
+        SELECT p.id,
+               p.code,
+               p.name,
+               p.place_type AS type,
+               p.risk_level,
+               p.dept_id,
+               p.create_by
+        FROM biz_place p
+        WHERE p.del_flag = 0
+          AND p.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectItemData" resultType="com.smartpolice.biz.share.vo.ShareDataVO">
+        SELECT i.id,
+               i.code,
+               i.name,
+               i.item_type AS type,
+               i.quantity,
+               i.value,
+               i.dept_id,
+               i.create_by
+        FROM biz_item i
+        WHERE i.del_flag = 0
+          AND i.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+</mapper>
