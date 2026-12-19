@@ -1,0 +1,26 @@
+# 集成测试专用配置。
+#
+# 数据源与 Redis 地址不写在这里：它们由 AbstractIntegrationTest 的 @DynamicPropertySource
+# 从 Testcontainers 启动的容器里取，这样测试不依赖本机是否装了 MySQL / Redis，
+# 也不会碰到本地那套 150 万行的压测数据。
+#
+# 三个密钥必须是测试专用值：真实密钥只存在于 application-local.yml 与 .env，不进仓库。
+
+spring:
+  quartz:
+    # 预警扫描、汇总表重算、SSE 心跳都由 Quartz 触发。测试里关掉自动启动，
+    # 否则定时任务会在断言之间改数据；需要扫描的用例改为直接调用引擎方法，行为可控。
+    auto-startup: false
+  flyway:
+    enabled: true
+
+logging:
+  level:
+    root: warn
+    com.smartpolice: info
+
+smartpolice:
+  security:
+    aes-key: it-test-aes-key1
+    hmac-key: it-test-hmac-key
+    jwt-secret: it-test-jwt-secret-must-be-at-least-32-bytes-long

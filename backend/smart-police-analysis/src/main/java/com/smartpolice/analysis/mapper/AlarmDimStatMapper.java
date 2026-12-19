@@ -24,11 +24,17 @@ public interface AlarmDimStatMapper {
      * 清掉上一批汇总结果。必须与 {@link #insertFromAlarm(LocalDateTime)} 在同一事务内执行，
      * 否则清空与写入之间会有一个「汇总表为空」的窗口，驾驶舱会读到 0。
      *
-     * <p>这里用 {@code updated_at <= 批次时间} 而不是裸 DELETE：
-     * MyBatis-Plus 的防全表删除拦截器会拒绝没有 WHERE 的 DELETE。
-     * 汇总表里的每一行都属于上一批，批次时间取本次重算的起始时刻，因此该条件必然命中全部旧行。</p>
+     * <p>这里用 {@code updated_at IS NOT NULL} 而不是裸 DELETE：
+     * MyBatis-Plus 的防全表删除拦截器会拒绝没有 WHERE 的 DELETE，而该列是 NOT NULL 列，
+     * 这个条件对表里的每一行都成立，等价于「清掉全部旧批次」。</p>
+     *
+     * <p><b>为什么不用「updated_at <= 本次批次时间」</b>：updated_at 是 DATETIME（秒级精度），
+     * 而批次时间由 Java 传入带小数秒，写入时会被四舍五入。上一次重算若发生在 10:00:00.7，
+     * 落库是 10:00:01；同一秒内下一次重算的批次时间是 10:00:00.9，比较时旧行就删不掉，
+     * 紧接着的 INSERT 撞主键冲突，重算直接失败。集成测试里连续重算能稳定复现这个问题，
+     * 生产中 Quartz 定时重算与驾驶舱的同步补算落在同一秒时同样会中招。</p>
      */
-    @Delete("DELETE FROM stat_alarm_dim WHERE updated_at <= #{batchTime}")
+    @Delete("DELETE FROM stat_alarm_dim WHERE updated_at IS NOT NULL")
     int deleteBefore(@Param("batchTime") LocalDateTime batchTime);
 
     /**

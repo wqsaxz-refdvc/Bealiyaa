@@ -64,6 +64,24 @@
             <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- 集成测试：Testcontainers 起真实 MySQL 与 Redis，跑通 Flyway 迁移后走真实 HTTP 接口 -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>mysql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- TestRestTemplate 默认用 JDK 的 HttpURLConnection，收到带 WWW-Authenticate 的 401 会抛
+             "cannot retry due to server authentication"；换成 HttpClient 5 才能正常断言 401/403 -->
+        <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
