@@ -31,13 +31,31 @@ import java.util.List;
 public interface DashboardMapper {
 
     /**
-     * 警情总量、今日、昨日、近 7 日、待处理一次聚合完成。
+     * 警情总量：读预计算的维度汇总表 stat_alarm_dim，不再扫 biz_alarm。
      */
     @DataScope(deptAlias = "a", userAlias = "a", userColumn = "handle_user_id", userIdColumn = true)
-    AlarmSummaryDTO selectAlarmSummary(@Param("todayStart") LocalDateTime todayStart,
-                                       @Param("tomorrowStart") LocalDateTime tomorrowStart,
-                                       @Param("yesterdayStart") LocalDateTime yesterdayStart,
-                                       @Param("weekStart") LocalDateTime weekStart);
+    Long selectAlarmTotal();
+
+    /**
+     * 待处理警情数（status = PENDING）：同上，读维度汇总表。
+     */
+    @DataScope(deptAlias = "a", userAlias = "a", userColumn = "handle_user_id", userIdColumn = true)
+    Long selectAlarmPending();
+
+    /**
+     * 今日、昨日、近 7 日警情数：只扫近 7 天区间，走 idx_alarm_time 范围扫描。
+     */
+    @DataScope(deptAlias = "a", userAlias = "a", userColumn = "handle_user_id", userIdColumn = true)
+    AlarmSummaryDTO selectAlarmRangeSummary(@Param("todayStart") LocalDateTime todayStart,
+                                           @Param("yesterdayStart") LocalDateTime yesterdayStart,
+                                           @Param("tomorrowStart") LocalDateTime tomorrowStart,
+                                           @Param("weekStart") LocalDateTime weekStart);
+
+    /**
+     * 维度汇总表最近一次重算时间，用于前端展示「数据截至」；汇总表为空时返回 null。
+     * 这是全局元数据，不受数据范围影响，因此不标注 {@link DataScope}。
+     */
+    LocalDateTime selectStatUpdatedAt();
 
     @DataScope(deptAlias = "c", userAlias = "c", userColumn = "officer_id", userIdColumn = true)
     CaseSummaryDTO selectCaseSummary();

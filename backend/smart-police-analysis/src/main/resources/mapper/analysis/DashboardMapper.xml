@@ -5,7 +5,8 @@
     <!--
       ============================ 驾驶舱统计 SQL ============================
       约定：
-      1. 统计模块只读：全部为 SELECT 聚合查询，不写业务数据；
+      1. 统计模块只读：驾驶舱查询全部是 SELECT 聚合，不写业务数据；
+         唯一的写操作是 Quartz 任务重算预计算表 stat_alarm_dim，写的是统计快照；
       2. 每个查询方法都标注了 @DataScope，主表别名必须与注解一致：
          警情 a / 案件 c / 人员 p / 场所 p / 物品 i / 预警 w；
          拦截器会按登录人的数据范围追加 a.dept_id = ? / IN (...) / a.handle_user_id = ? 等条件，
@@ -26,18 +27,48 @@
     </resultMap>
 
     <!--
-      警情总量 / 今日 / 昨日 / 近7日 / 待处理：一次扫描用条件聚合算完 5 个指标，
-      避免为 5 个数字查 5 次 biz_alarm。总量统计本质需要遍历全部未删除警情，
-      其余带时间窗的指标复用同一次扫描，不额外增加回表次数。
+      警情总量 / 待处理：读预计算的维度汇总表 stat_alarm_dim（Quartz 每 2 分钟全量重算）。
+
+      原来这两列和今日/昨日/近 7 日放在同一条 SQL 里做条件聚合，需要同时读 alarm_time 与 status，
+      没有任何索引能覆盖，只能整表扫描 100 万行（实测 1994 ms）。
+      V5 试过加 (del_flag, dept_id, alarm_time, status) 覆盖索引，结果它劫持了分组列上的覆盖索引，
+      类型分布从 1.4 秒退化到 179 秒，V6 只能回退。精确计数是 O(N)，
+      只要还在扫 100 万行就下不去 1 秒，所以改成后台重算 + 前台读小表。
+
+      汇总表保留了 dept_id 与 handle_user_id 两个数据范围维度，拦截器追加的条件照常生效。
     -->
-    <select id="selectAlarmSummary" resultType="com.smartpolice.analysis.dto.AlarmSummaryDTO">
-        SELECT COUNT(*) AS total_alarms,
-               COALESCE(SUM(CASE WHEN a.alarm_time &gt;= #{todayStart} AND a.alarm_time &lt; #{tomorrowStart} THEN 1 ELSE 0 END), 0) AS today_alarms,
+    <select id="selectAlarmTotal" resultType="java.lang.Long">
+        SELECT COALESCE(SUM(a.cnt), 0)
+        FROM stat_alarm_dim a
+    </select>
+
+    <select id="selectAlarmPending" resultType="java.lang.Long">
+        SELECT COALESCE(SUM(a.cnt), 0)
+        FROM stat_alarm_dim a
+        WHERE a.status = 'PENDING'
+    </select>
+
+    <!--
+      今日 / 昨日 / 近 7 日：只扫近 7 天区间，走 idx_alarm_time 范围扫描（实测 11 ms）。
+      这三个指标没必要预聚合，也避免汇总表带上日期维度后行数膨胀。
+
+      注意昨日必须显式限定 [昨日零点, 今日零点)：只写「早于今日零点」会把近 7 日里
+      前 6 天的警情也算进昨日（实测 914 变成 5484）。
+    -->
+    <select id="selectAlarmRangeSummary" resultType="com.smartpolice.analysis.dto.AlarmSummaryDTO">
+        SELECT COALESCE(SUM(CASE WHEN a.alarm_time &gt;= #{todayStart} THEN 1 ELSE 0 END), 0) AS today_alarms,
                COALESCE(SUM(CASE WHEN a.alarm_time &gt;= #{yesterdayStart} AND a.alarm_time &lt; #{todayStart} THEN 1 ELSE 0 END), 0) AS yesterday_alarms,
-               COALESCE(SUM(CASE WHEN a.alarm_time &gt;= #{weekStart} AND a.alarm_time &lt; #{tomorrowStart} THEN 1 ELSE 0 END), 0) AS week_alarms,
-               COALESCE(SUM(CASE WHEN a.status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_alarms
+               COUNT(*) AS week_alarms
         FROM biz_alarm a
         WHERE a.del_flag = 0
+          AND a.alarm_time &gt;= #{weekStart}
+          AND a.alarm_time &lt; #{tomorrowStart}
+    </select>
+
+    <!-- 汇总表最近一次重算时间；尚未重算过时为 null。属于全局元数据，不加数据范围 -->
+    <select id="selectStatUpdatedAt" resultType="java.time.LocalDateTime">
+        SELECT MAX(updated_at)
+        FROM stat_alarm_dim
     </select>
 
     <!-- 案件总数 + 在办案件（已立案、侦查中）；在办口径与案件状态机 FILED → INVESTIGATING → CLOSED 对应 -->
@@ -93,45 +124,55 @@
         ORDER BY stat_date
     </select>
 
-    <!-- 警情类型分布：分组列与 idx_alarm_type_time 前导列一致，可走索引扫描避免整表排序 -->
+    <!--
+      警情类型分布：读维度汇总表。原来走 idx_alarm_type_del 覆盖索引，仍要扫 100 万个索引条目（约 1.2 秒）。
+
+      排序补了 stat_name 作为二级键：压测数据里多个类型数量完全相同，
+      只按数量排序时并列项的先后由执行计划决定，每次刷新图例顺序都可能变；
+      部门排行还带 LIMIT 10，并列时连「谁进 Top 10」都不稳定。
+    -->
     <select id="selectAlarmTypeDist" resultMap="nameValueMap">
         SELECT a.alarm_type AS stat_name,
-               COUNT(*) AS stat_value
-        FROM biz_alarm a
-        WHERE a.del_flag = 0
+               SUM(a.cnt) AS stat_value
+        FROM stat_alarm_dim a
         GROUP BY a.alarm_type
-        ORDER BY stat_value DESC
+        ORDER BY stat_value DESC, stat_name ASC
     </select>
 
-    <!-- 警情状态分布：分组列与 idx_alarm_status_level 前导列一致 -->
+    <!-- 警情状态分布：读维度汇总表 -->
     <select id="selectAlarmStatusDist" resultMap="nameValueMap">
         SELECT a.status AS stat_name,
-               COUNT(*) AS stat_value
-        FROM biz_alarm a
-        WHERE a.del_flag = 0
+               SUM(a.cnt) AS stat_value
+        FROM stat_alarm_dim a
         GROUP BY a.status
-        ORDER BY stat_value DESC
+        ORDER BY stat_value DESC, stat_name ASC
     </select>
 
-    <!-- 警情来源没有单独索引，但只有 5 个分组，一次扫描后仅对 5 行排序，代价远小于多次查询 -->
+    <!-- 警情来源分布：读维度汇总表 -->
     <select id="selectAlarmSourceDist" resultMap="nameValueMap">
         SELECT a.source AS stat_name,
-               COUNT(*) AS stat_value
-        FROM biz_alarm a
-        WHERE a.del_flag = 0
+               SUM(a.cnt) AS stat_value
+        FROM stat_alarm_dim a
         GROUP BY a.source
-        ORDER BY stat_value DESC
+        ORDER BY stat_value DESC, stat_name ASC
     </select>
 
-    <!-- 各部门警情排行 Top 10：按 dept_id 聚合，部门名通过主键关联 sys_dept 取得 -->
+    <!--
+      各部门警情排行 Top 10：SQL 结构与原来完全一样，只是数据源换成维度汇总表。
+
+      原来这条 SQL 的瓶颈不是聚合而是关联：LEFT JOIN 发生在聚合之前，
+      100 万行警情逐行去 sys_dept 做主键回查（EXPLAIN: Nested loop left join，loops=1000004），
+      实测 4045 ms。换成汇总表后同样的关联只剩几十行，回查次数降到两位数。
+
+      部门被删除或不存在时仍用 COALESCE 兜底成「部门#ID」，口径与原来一致。
+    -->
     <select id="selectDeptAlarmRank" resultMap="nameValueMap">
         SELECT COALESCE(d.name, CONCAT('部门#', a.dept_id)) AS stat_name,
-               COUNT(*) AS stat_value
-        FROM biz_alarm a
+               SUM(a.cnt) AS stat_value
+        FROM stat_alarm_dim a
         LEFT JOIN sys_dept d ON d.id = a.dept_id AND d.del_flag = 0
-        WHERE a.del_flag = 0
         GROUP BY a.dept_id, d.name
-        ORDER BY stat_value DESC
+        ORDER BY stat_value DESC, a.dept_id ASC
         LIMIT 10
     </select>
 

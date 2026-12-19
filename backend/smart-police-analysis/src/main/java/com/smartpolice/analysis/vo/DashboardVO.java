@@ -4,6 +4,7 @@ import lombok.Data;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -70,4 +71,10 @@ public class DashboardVO implements Serializable {
     private List<NameValueVO> deptAlarmRank;
     /** 场所风险等级分布（全量，name 为字典 RISK_LEVEL 编码） */
     private List<NameValueVO> riskLevelDist;
+    /**
+     * 警情维度汇总表最近一次重算时间。
+     * <p>总量、待处理、类型/状态/来源分布与部门排行读的是这张预计算表，
+     * 前端可据此展示「数据截至」时间；汇总表尚未重算过时为 null。</p>
+     */
+    private LocalDateTime statUpdatedAt;
 }

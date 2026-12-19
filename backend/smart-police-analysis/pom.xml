@@ -29,5 +29,10 @@
             <groupId>com.smartpolice</groupId>
             <artifactId>smart-police-biz</artifactId>
         </dependency>
+        <!-- 维度汇总表的重算任务沿用项目统一的 Quartz 调度（项目未开启 @EnableScheduling） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-quartz</artifactId>
+        </dependency>
     </dependencies>
 </project>

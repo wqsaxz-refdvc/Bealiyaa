@@ -6,6 +6,7 @@ import com.smartpolice.analysis.dto.PersonSummaryDTO;
 import com.smartpolice.analysis.dto.PlaceSummaryDTO;
 import com.smartpolice.analysis.dto.WarningSummaryDTO;
 import com.smartpolice.analysis.mapper.DashboardMapper;
+import com.smartpolice.analysis.service.AlarmDimStatRefresher;
 import com.smartpolice.analysis.service.DashboardService;
 import com.smartpolice.analysis.support.AnalysisCacheKeys;
 import com.smartpolice.analysis.support.DataScopeSignature;
@@ -50,6 +51,7 @@ public class DashboardServiceImpl implements DashboardService {
 
     private final DashboardMapper dashboardMapper;
     private final StatsCacheTemplate cacheTemplate;
+    private final AlarmDimStatRefresher dimStatRefresher;
 
     @Override
     public DashboardVO overview() {
@@ -66,12 +68,20 @@ public class DashboardServiceImpl implements DashboardService {
     private DashboardVO buildOverview() {
         LocalDate today = LocalDate.now();
         LocalDateTime todayStart = today.atStartOfDay();
-        LocalDateTime tomorrowStart = today.plusDays(1).atStartOfDay();
         LocalDateTime yesterdayStart = today.minusDays(1).atStartOfDay();
+        LocalDateTime tomorrowStart = today.plusDays(1).atStartOfDay();
         LocalDateTime weekStart = today.minusDays(WEEK_DAYS - 1L).atStartOfDay();
         LocalDateTime trendStart = today.minusDays(TREND_DAYS - 1L).atStartOfDay();
 
-        AlarmSummaryDTO alarm = dashboardMapper.selectAlarmSummary(todayStart, tomorrowStart, yesterdayStart, weekStart);
+        // 汇总表为空说明定时重算还没跑过（应用刚启动，或重算任务异常），先同步补算一次；
+        // 否则会把 0 当成真实统计结果写进 3 分钟的 Redis 缓存
+        if (dimStatRefresher.isEmpty()) {
+            log.warn("警情维度汇总表为空，先同步重算一次再组装驾驶舱");
+            dimStatRefresher.refresh();
+        }
+        Long totalAlarms = dashboardMapper.selectAlarmTotal();
+        Long pendingAlarms = dashboardMapper.selectAlarmPending();
+        AlarmSummaryDTO alarm = dashboardMapper.selectAlarmRangeSummary(todayStart, yesterdayStart, tomorrowStart, weekStart);
         CaseSummaryDTO cases = dashboardMapper.selectCaseSummary();
         PersonSummaryDTO persons = dashboardMapper.selectPersonSummary();
         PlaceSummaryDTO places = dashboardMapper.selectPlaceSummary();
@@ -93,9 +103,9 @@ public class DashboardServiceImpl implements DashboardService {
 
         DashboardVO vo = new DashboardVO();
         // ---- 9.8 节契约字段 ----
-        vo.setTotalAlarms(alarm.getTotalAlarms());
+        vo.setTotalAlarms(totalAlarms);
         vo.setTodayAlarms(alarm.getTodayAlarms());
-        vo.setPendingAlarms(alarm.getPendingAlarms());
+        vo.setPendingAlarms(pendingAlarms);
         vo.setTotalCases(cases.getTotalCases());
         vo.setOngoingCases(cases.getOngoingCases());
         vo.setTotalPersons(persons.getTotalPersons());
@@ -118,6 +128,7 @@ public class DashboardServiceImpl implements DashboardService {
         vo.setAlarmSourceDist(alarmSourceDist);
         vo.setDeptAlarmRank(deptAlarmRank);
         vo.setRiskLevelDist(riskLevelDist);
+        vo.setStatUpdatedAt(dashboardMapper.selectStatUpdatedAt());
         return vo;
     }
 
