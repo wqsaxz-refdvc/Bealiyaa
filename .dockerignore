@@ -1,0 +1,29 @@
+# ============================================================
+# 后端镜像的构建上下文是工程根目录（docker-compose.yml 里 backend 的 context: .）
+# 不排除的话，构建时要把约 287 MB 与后端无关的文件传给 Docker 守护进程
+# ============================================================
+
+# 版本控制与 IDE
+.git
+.gitignore
+.github
+.idea
+.vscode
+
+# 前端工程：后端镜像用不到，前端有自己的构建上下文 frontend/
+frontend
+
+# 构建产物：容器里会重新 mvn clean package，带进上下文只会拖慢构建
+**/target
+
+# 密钥绝不能进构建上下文。
+# 后端 Dockerfile 是 COPY backend backend，application-local.yml 一旦进了上下文，
+# 就会被 mvn 打进 fat jar，最终随镜像分发出去（本地库密码、AES/HMAC/JWT 密钥都在里面）
+.env
+.env.*
+**/application-local.yml
+**/application-local.yaml
+
+# 运行日志
+logs
+**/*.log

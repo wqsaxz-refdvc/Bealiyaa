@@ -50,9 +50,12 @@ services:
       dockerfile: deploy/Dockerfile
     container_name: sp-backend
     restart: unless-stopped
+    # 审计日志异步队列停机最多等 30 秒（AsyncConfig.awaitTerminationSeconds），
+    # 而 Compose 默认停止宽限期只有 10 秒，超时会被 SIGKILL 强杀，队列里没落库的审计日志就丢了
+    stop_grace_period: 40s
     environment:
       # 容器内不使用 application-local.yml，密钥全部由环境变量注入
-      SPRING_PROFILES_ACTIVE: dev
+      SPRING_PROFILES_ACTIVE: prod
       DB_HOST: mysql
       DB_PORT: 3306
       DB_NAME: smart_police

@@ -98,6 +98,33 @@ docker compose up -d --build
 启动后：前端 `http://localhost`、后端 `http://localhost:8080/api`、MySQL `3306`、Redis `6379`。
 数据卷 `mysql-data` / `redis-data` 持久化；`docker compose down` 不会丢数据。
 
+几点说明：
+
+- 后端容器跑 `prod` profile（日志 INFO，MyBatis 不逐条打印 SQL）。要看 SQL 把 `docker-compose.yml` 里的
+  `SPRING_PROFILES_ACTIVE` 改回 `dev`。
+- `.dockerignore` 已排除 `target`、`node_modules`、`.env*` 与 `application-local.yml`，本地密钥文件不会被打进镜像。
+- 后端 `stop_grace_period` 设为 40 秒：审计日志异步队列停机最多等 30 秒，Compose 默认的 10 秒会把容器强杀、丢日志。
+- **国内网络下 Docker Hub 可能不可达**（DNS 污染）。在 Docker Desktop → Settings → Docker Engine 的 JSON 里加镜像加速器，
+  然后 Apply & Restart：
+
+  ```json
+  { "registry-mirrors": ["https://docker.m.daocloud.io", "https://docker.1ms.run"] }
+  ```
+
+- **本机已装 MySQL / Redis 时会端口冲突**（3306 / 6379）。可临时停掉本机服务，或用工程外的 override 改宿主端口：
+
+  ```yaml
+  # override.yml
+  services:
+    mysql:
+      ports: !override
+        - "13306:3306"
+  ```
+
+  ```bash
+  docker compose -f docker-compose.yml -f /path/to/override.yml up -d
+  ```
+
 ## 6. 单元测试与 CI
 
 ```bash

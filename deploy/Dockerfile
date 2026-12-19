@@ -34,8 +34,9 @@ WORKDIR /app
 RUN groupadd -r app && useradd -r -g app -s /sbin/nologin app \
     && mkdir -p /app/logs && chown -R app:app /app
 
-COPY --from=builder /build/backend/smart-police-admin/target/smart-police-admin-1.0.0.jar /app/app.jar
-RUN chown app:app /app/app.jar
+# 用 --chown 在 COPY 阶段就改属主：先 COPY 再 RUN chown 会把 86 MB 的 jar
+# 整份复制成新的一层，镜像白白多出约 90 MB
+COPY --from=builder --chown=app:app /build/backend/smart-police-admin/target/smart-police-admin-1.0.0.jar /app/app.jar
 
 USER app
 EXPOSE 8080

@@ -1,0 +1,10 @@
+# 生产 profile：与 dev 的差别只在日志级别
+# 数据源、Redis、Flyway、三个密钥都在 application.yml 里按环境变量注入，这里不再重复；
+# 密钥缺失时 SecurityProperties 会直接让应用启动失败，不会带着默认密钥上线
+#
+# 注意：com.smartpolice 设为 info 后，MyBatis 不再逐条打印 SQL（mapper 的日志在
+# com.smartpolice.*.mapper 包下），既降噪也省磁盘
+logging:
+  level:
+    root: info
+    com.smartpolice: info
